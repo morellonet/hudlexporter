@@ -7,6 +7,86 @@
 
 A single-binary, cross-platform Go CLI with `yt-dlp`-style ergonomics for exporting full games, multi-angle recordings, and time-sliced playlist clips from Hudl.
 
+Latest release: [**v0.1.0**](https://github.com/morellonet/hudlexporter/releases/tag/v0.1.0) <!-- x-release-please-version -->
+
+---
+
+## Quick Start
+
+Follow these 3 steps to download any Hudl game or clip playlist. All download commands below automatically fetch the newest version.
+
+### 1. Download `hudlexporter` (one-time)
+
+#### Mac (open **Terminal**)
+
+First, make sure `ffmpeg` is installed (one-time; if `brew` isn't installed yet, get it at [brew.sh](https://brew.sh)):
+
+```bash
+brew install ffmpeg
+```
+
+Download the latest `hudlexporter` (works on both Apple Silicon and Intel Macs):
+
+```bash
+arch=$(uname -m | sed 's/x86_64/amd64/'); curl -fsSL "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-${arch}.tar.gz" | tar -xz hudlexporter && chmod +x hudlexporter
+```
+
+#### Windows (open **PowerShell**)
+
+First, install `ffmpeg` (one-time, then **close and reopen PowerShell**):
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+Download the latest `hudlexporter`:
+
+```powershell
+$a = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }; Invoke-WebRequest "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-windows-$a.zip" -OutFile h.zip; Expand-Archive h.zip . -Force; Remove-Item h.zip
+```
+
+#### Linux (open **Terminal**)
+
+```bash
+sudo apt install -y ffmpeg
+```
+
+```bash
+arch=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); curl -fsSL "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-linux-${arch}.tar.gz" | tar -xz hudlexporter && chmod +x hudlexporter
+```
+
+### 2. Sign in to Hudl (one-time)
+
+Run this command—a normal browser window will open to Hudl. Sign in as usual and the window will close automatically when done:
+
+- **Mac / Linux:**
+  ```bash
+  ./hudlexporter login
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  .\hudlexporter.exe login
+  ```
+
+### 3. Paste a Hudl link to download
+
+Open the game, video, or clip playlist in your browser, copy the web address from the address bar, and paste it between the quotes:
+
+- **Download a full game or every clip in a playlist:**
+  ```bash
+  ./hudlexporter "PASTE_HUDL_LINK_HERE"
+  ```
+- **See the list of clips in a playlist first (without downloading):**
+  ```bash
+  ./hudlexporter --list-clips "PASTE_HUDL_LINK_HERE"
+  ```
+- **Download only specific clips (e.g., clips 1 and 3–5) combined into one MP4:**
+  ```bash
+  ./hudlexporter --clips 1,3-5 --merge -o "Highlights.mp4" "PASTE_HUDL_LINK_HERE"
+  ```
+
+> **Windows users:** Replace `./hudlexporter` with `.\hudlexporter.exe` in the commands above.
+
 ---
 
 ## How It Works
@@ -55,16 +135,16 @@ For playlist clips, `hudlexporter` places `-ss <startTime>` **before** `-i <mast
 
 Download the latest archive for your OS and architecture from [**GitHub Releases**](https://github.com/morellonet/hudlexporter/releases/latest):
 
-| Platform | Architecture | Archive |
+| Platform | Architecture | Direct Latest Download |
 |---|---|---|
-| macOS | Apple Silicon (`arm64`) | `hudlexporter_*_darwin_arm64.tar.gz` |
-| macOS | Intel (`amd64`) | `hudlexporter_*_darwin_amd64.tar.gz` |
-| Linux | x86_64 (`amd64`) | `hudlexporter_*_linux_amd64.tar.gz` |
-| Linux | ARM64 (`arm64`) | `hudlexporter_*_linux_arm64.tar.gz` |
-| Windows | x86_64 (`amd64`) | `hudlexporter_*_windows_amd64.zip` |
-| Windows | ARM64 (`arm64`) | `hudlexporter_*_windows_arm64.zip` |
+| macOS | Apple Silicon (`arm64`) | [`hudlexporter-darwin-arm64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-arm64.tar.gz) |
+| macOS | Intel (`amd64`) | [`hudlexporter-darwin-amd64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-amd64.tar.gz) |
+| Linux | x86_64 (`amd64`) | [`hudlexporter-linux-amd64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-linux-amd64.tar.gz) |
+| Linux | ARM64 (`arm64`) | [`hudlexporter-linux-arm64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-linux-arm64.tar.gz) |
+| Windows | x86_64 (`amd64`) | [`hudlexporter-windows-amd64.zip`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-windows-amd64.zip) |
+| Windows | ARM64 (`arm64`) | [`hudlexporter-windows-arm64.zip`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-windows-arm64.zip) |
 
-Every release includes `checksums.txt` (SHA-256) and GitHub Artifact Build Provenance Attestations.
+Versioned archives (`hudlexporter_<version>_<os>_<arch>.*`), `checksums.txt` (SHA-256), and GitHub Artifact Build Provenance Attestations are attached to every release.
 
 ### From Source (Go 1.27+)
 

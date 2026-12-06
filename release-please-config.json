@@ -14,7 +14,13 @@
   ],
   "packages": {
     ".": {
-      "package-name": "hudlexporter"
+      "package-name": "hudlexporter",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "README.md"
+        }
+      ]
     }
   }
 }

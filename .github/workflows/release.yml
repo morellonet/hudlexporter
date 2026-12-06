@@ -105,10 +105,13 @@ jobs:
             cp README.md LICENSE "${stage}/"
 
             local archive_base="hudlexporter_${VERSION}_${goos}_${goarch}"
+            local latest_base="hudlexporter-${goos}-${goarch}"
             if [ "$goos" = "windows" ]; then
               (cd "$stage" && zip -q -r "../${archive_base}.zip" .)
+              cp "dist/${archive_base}.zip" "dist/${latest_base}.zip"
             else
               tar -C "$stage" -czf "dist/${archive_base}.tar.gz" .
+              cp "dist/${archive_base}.tar.gz" "dist/${latest_base}.tar.gz"
             fi
             rm -rf "$stage"
           }
@@ -120,15 +123,15 @@ jobs:
           build_target windows amd64
           build_target windows arm64
 
-          (cd dist && sha256sum hudlexporter_* > checksums.txt)
+          (cd dist && sha256sum hudlexporter*.tar.gz hudlexporter*.zip > checksums.txt)
           cat dist/checksums.txt
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/hudlexporter_*.tar.gz
-            dist/hudlexporter_*.zip
+            dist/hudlexporter*.tar.gz
+            dist/hudlexporter*.zip
             dist/checksums.txt
 
       - name: Ensure GitHub Release exists and upload assets
@@ -139,4 +142,4 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "hudlexporter ${TAG}" --generate-notes
           fi
-          gh release upload "$TAG" dist/hudlexporter_*.tar.gz dist/hudlexporter_*.zip dist/checksums.txt --clobber
+          gh release upload "$TAG" dist/hudlexporter*.tar.gz dist/hudlexporter*.zip dist/checksums.txt --clobber
