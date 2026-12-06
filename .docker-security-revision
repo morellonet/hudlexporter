@@ -1,0 +1,3 @@
+# Managed automatically by .github/workflows/security-maintenance.yml
+# Updated when daily Trivy scans detect fixable OS/package CVEs in the container image.
+revision=0

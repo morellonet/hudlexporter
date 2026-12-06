@@ -241,3 +241,48 @@ func TestFilterRedundantVariantPlaylistsOndemand(t *testing.T) {
 		t.Fatalf("expected only master ondemand playlist, got %+v", filtered)
 	}
 }
+
+func TestExtractSnapshotAndAngleReselection(t *testing.T) {
+	orig := &ExtractResult{
+		Title:     "Varsity Soccer",
+		SourceURL: "https://app.hudl.com/watch/team/1/analyze?v=abc",
+		Clips: []Clip{
+			{
+				Index:           1,
+				Title:           "Goal 1",
+				Angle:           "Tactical",
+				AvailableAngles: []string{"Tactical", "Left"},
+				AllStreams: []AngleStream{
+					{Name: "Tactical", StreamURL: "https://vi.hudl.com/tactical.m3u8", Format: "hls", Default: true},
+					{Name: "Left", StreamURL: "https://vi.hudl.com/left.m3u8", Format: "hls"},
+				},
+				StreamURL: "https://vi.hudl.com/tactical.m3u8",
+				Format:    "hls",
+				Cookies:   "session=secret-cookie",
+			},
+		},
+	}
+
+	snapPath := t.TempDir() + "/snap.json"
+	if err := SaveExtractSnapshot(snapPath, orig); err != nil {
+		t.Fatalf("SaveExtractSnapshot: %v", err)
+	}
+
+	loaded, err := LoadExtractSnapshot(snapPath)
+	if err != nil {
+		t.Fatalf("LoadExtractSnapshot: %v", err)
+	}
+	if loaded.Clips[0].Cookies != "session=secret-cookie" {
+		t.Fatalf("expected cookies to survive private snapshot round-trip, got %q", loaded.Clips[0].Cookies)
+	}
+
+	leftOnly, err := ApplyAngleSelection(loaded, "left")
+	if err != nil || len(leftOnly.Clips) != 1 || leftOnly.Clips[0].StreamURL != "https://vi.hudl.com/left.m3u8" {
+		t.Fatalf("ApplyAngleSelection(left) failed: err=%v clips=%+v", err, leftOnly)
+	}
+
+	allAngles, err := ApplyAngleSelection(loaded, "all")
+	if err != nil || len(allAngles.Clips) != 2 {
+		t.Fatalf("ApplyAngleSelection(all) failed: err=%v clips=%+v", err, allAngles)
+	}
+}

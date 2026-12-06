@@ -1,11 +1,17 @@
 package hudl
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 )
+
+// ErrAuthRequired indicates that the target Hudl page requires an authenticated Hudl session.
+var ErrAuthRequired = errors.New("hudl authentication required")
 
 // AngleStream represents one camera angle stream available for a clip or full game.
 type AngleStream struct {
@@ -24,6 +30,7 @@ type Clip struct {
 	Description     string            `json:"description,omitempty"`
 	Angle           string            `json:"angle,omitempty"`
 	AvailableAngles []string          `json:"available_angles,omitempty"`
+	AllStreams      []AngleStream     `json:"all_streams,omitempty"`
 	StartTime       float64           `json:"start_time_seconds,omitempty"`
 	EndTime         float64           `json:"end_time_seconds,omitempty"`
 	Duration        float64           `json:"duration_seconds,omitempty"`
@@ -31,7 +38,7 @@ type Clip struct {
 	Format          string            `json:"format"` // "hls" or "mp4"
 	Resolution      int               `json:"resolution,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
-	Cookies         string            `json:"-"` // Sensitive: never serialized to debug dumps
+	Cookies         string            `json:"-"` // Sensitive: never serialized to stdout/debug dumps
 }
 
 // IsTimeSliced reports whether this clip represents a time range inside a longer stream.
@@ -158,4 +165,121 @@ func ParseClipSelection(spec string, total int) ([]int, error) {
 	}
 	sort.Ints(result)
 	return result, nil
+}
+
+// snapshotClip mirrors Clip with Cookies included for private server-side --save-extract / --from-json files.
+type snapshotClip struct {
+	Clip
+	SavedCookies string `json:"cookies,omitempty"`
+}
+
+type extractSnapshot struct {
+	Title     string         `json:"title"`
+	SourceURL string         `json:"source_url"`
+	FinalURL  string         `json:"final_url"`
+	URLType   URLType        `json:"url_type"`
+	Clips     []snapshotClip `json:"clips"`
+}
+
+// SaveExtractSnapshot persists an ExtractResult (including per-clip cookies) to a private 0600 file
+// so subsequent --from-json exports can skip relaunching Chromium.
+func SaveExtractSnapshot(path string, res *ExtractResult) error {
+	if res == nil {
+		return fmt.Errorf("nil extract result")
+	}
+	snap := extractSnapshot{
+		Title:     res.Title,
+		SourceURL: res.SourceURL,
+		FinalURL:  res.FinalURL,
+		URLType:   res.URLType,
+		Clips:     make([]snapshotClip, len(res.Clips)),
+	}
+	for i, c := range res.Clips {
+		snap.Clips[i] = snapshotClip{Clip: c, SavedCookies: c.Cookies}
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return fmt.Errorf("marshal extract snapshot: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("write extract snapshot %q: %w", path, err)
+	}
+	return nil
+}
+
+// LoadExtractSnapshot reads a previously saved ExtractResult snapshot from disk.
+func LoadExtractSnapshot(path string) (*ExtractResult, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read extract snapshot %q: %w", path, err)
+	}
+	var snap extractSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return nil, fmt.Errorf("parse extract snapshot %q: %w", path, err)
+	}
+	res := &ExtractResult{
+		Title:     snap.Title,
+		SourceURL: snap.SourceURL,
+		FinalURL:  snap.FinalURL,
+		URLType:   snap.URLType,
+		Clips:     make([]Clip, len(snap.Clips)),
+	}
+	for i, sc := range snap.Clips {
+		c := sc.Clip
+		c.Cookies = sc.SavedCookies
+		if c.Index <= 0 {
+			c.Index = i + 1
+		}
+		res.Clips[i] = c
+	}
+	return res, nil
+}
+
+// ApplyAngleSelection re-applies an --angle preference ("", "Left", "all") to a loaded ExtractResult
+// using each clip's stored AllStreams without needing to relaunch the browser.
+func ApplyAngleSelection(res *ExtractResult, anglePref string) (*ExtractResult, error) {
+	pref := strings.TrimSpace(anglePref)
+	if res == nil || pref == "" {
+		return res, nil
+	}
+
+	out := *res
+	out.Clips = make([]Clip, 0, len(res.Clips))
+
+	for _, c := range res.Clips {
+		if len(c.AllStreams) == 0 {
+			out.Clips = append(out.Clips, c)
+			continue
+		}
+		if strings.EqualFold(pref, "all") {
+			for _, st := range c.AllStreams {
+				clone := c
+				clone.Angle = st.Name
+				clone.StreamURL = st.StreamURL
+				clone.Format = st.Format
+				out.Clips = append(out.Clips, clone)
+			}
+			continue
+		}
+		matched := false
+		for _, st := range c.AllStreams {
+			if strings.EqualFold(st.Name, pref) {
+				clone := c
+				clone.Angle = st.Name
+				clone.StreamURL = st.StreamURL
+				clone.Format = st.Format
+				out.Clips = append(out.Clips, clone)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("camera angle %q not found (available: %s)", pref, strings.Join(c.AvailableAngles, ", "))
+		}
+	}
+
+	for i := range out.Clips {
+		out.Clips[i].Index = i + 1
+	}
+	return &out, nil
 }

@@ -11,6 +11,11 @@
 *.part
 debug-extract.json
 
+# Local Docker Compose secrets, runtime data, and user allowlists (never commit!)
+.env
+config/users.txt
+data/
+
 # OS / editor files
 .DS_Store
 Thumbs.db

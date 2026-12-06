@@ -19,21 +19,25 @@ import (
 
 	"github.com/morellonet/hudlexporter/internal/browser"
 	"github.com/morellonet/hudlexporter/internal/hudl"
+	"github.com/morellonet/hudlexporter/internal/progress"
 	"github.com/morellonet/hudlexporter/internal/ui"
 )
 
 // Options controls download behavior.
 type Options struct {
-	OutputDir  string
-	Template   string
-	Quality    string // "best", "1080p", "720p", "480p", "worst"
-	Overwrite  bool
-	Merge      bool
-	KeepParts  bool
-	Verbose    bool
-	FFmpegPath string
-	LogWriter  io.Writer
-	UI         *ui.UI
+	OutputDir     string
+	Template      string
+	Quality       string // "best", "1080p", "720p", "480p", "worst"
+	Overwrite     bool
+	Merge         bool
+	KeepParts     bool
+	Verbose       bool
+	FFmpegPath    string
+	LogWriter     io.Writer
+	UI            *ui.UI
+	Progress      *progress.Emitter
+	ClipStepIndex int
+	ClipStepTotal int
 }
 
 func resolveUI(opts Options) (*ui.UI, io.Writer) {
@@ -53,7 +57,9 @@ func DownloadClip(ctx context.Context, clip hudl.Clip, destPath string, opts Opt
 
 	if !opts.Overwrite {
 		if info, err := os.Stat(destPath); err == nil && info.Size() > 0 {
-			fmt.Fprintf(out, "  %s %s %s\n", u.Dim("skipped"), destPath, u.Dim("(already exists; use --force to overwrite)"))
+			if !opts.Progress.Enabled() {
+				fmt.Fprintf(out, "  %s %s %s\n", u.Dim("skipped"), destPath, u.Dim("(already exists; use --force to overwrite)"))
+			}
 			return nil
 		}
 	}
@@ -123,7 +129,27 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 			written += int64(n)
 
 			if time.Since(lastPrint) >= 150*time.Millisecond {
-				printDownloadProgress(u, out, written, total, time.Since(start))
+				if opts.Progress.Enabled() {
+					pct := 0.0
+					if total > 0 {
+						pct = float64(written) * 100.0 / float64(total)
+					}
+					secs := time.Since(start).Seconds()
+					if secs < 0.001 {
+						secs = 0.001
+					}
+					opts.Progress.Emit(progress.Event{
+						Event:     "progress",
+						Index:     opts.ClipStepIndex,
+						Total:     opts.ClipStepTotal,
+						Percent:   pct,
+						Bytes:     written,
+						TotalByte: total,
+						Speed:     formatBytes(int64(float64(written)/secs)) + "/s",
+					})
+				} else {
+					printDownloadProgress(u, out, written, total, time.Since(start))
+				}
 				lastPrint = time.Now()
 			}
 		}
@@ -142,8 +168,19 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 		return fmt.Errorf("close output file: %w", err)
 	}
 
-	printDownloadProgress(u, out, written, total, time.Since(start))
-	fmt.Fprintln(out)
+	if opts.Progress.Enabled() {
+		opts.Progress.Emit(progress.Event{
+			Event:     "progress",
+			Index:     opts.ClipStepIndex,
+			Total:     opts.ClipStepTotal,
+			Percent:   100,
+			Bytes:     written,
+			TotalByte: total,
+		})
+	} else {
+		printDownloadProgress(u, out, written, total, time.Since(start))
+		fmt.Fprintln(out)
+	}
 
 	if err := replaceFile(partPath, destPath); err != nil {
 		return fmt.Errorf("finalize %q: %w", destPath, err)
@@ -257,8 +294,10 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 		case "progress":
 			isEnd := v == "end"
 			if time.Since(lastPrint) >= 150*time.Millisecond || isEnd {
+				var szBytes int64
 				sizeStr := ""
 				if sz, err := strconv.ParseInt(totalSize, 10, 64); err == nil && sz > 0 {
+					szBytes = sz
 					sizeStr = formatBytes(sz)
 				}
 				speedClean := strings.TrimSpace(speed)
@@ -266,11 +305,32 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 					speedClean = ""
 				}
 
+				frac := 0.0
 				if expectedDur > 0 {
-					frac := float64(outTimeUs) / (expectedDur * 1e6)
+					frac = float64(outTimeUs) / (expectedDur * 1e6)
+					if frac < 0 {
+						frac = 0
+					}
+					if frac > 1 {
+						frac = 1
+					}
 					if isEnd {
 						frac = 1.0
 					}
+				} else if isEnd {
+					frac = 1.0
+				}
+
+				if opts.Progress.Enabled() {
+					opts.Progress.Emit(progress.Event{
+						Event:   "progress",
+						Index:   opts.ClipStepIndex,
+						Total:   opts.ClipStepTotal,
+						Percent: frac * 100.0,
+						Bytes:   szBytes,
+						Speed:   speedClean,
+					})
+				} else if expectedDur > 0 {
 					metaParts := make([]string, 0, 2)
 					if sizeStr != "" {
 						metaParts = append(metaParts, sizeStr)
@@ -293,7 +353,9 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 	}
 
 	waitErr := cmd.Wait()
-	fmt.Fprintln(out)
+	if !opts.Progress.Enabled() {
+		fmt.Fprintln(out)
+	}
 
 	if waitErr != nil {
 		_ = os.Remove(partPath)
@@ -352,7 +414,16 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 	partPath := destPath + ".part.mp4"
 	_ = os.Remove(partPath)
 
-	spin := u.StartSpinner(fmt.Sprintf("%s Combining %d clips into %s...", u.TagMerge(), len(inputFiles), filepath.Base(destPath)))
+	var spin *ui.Spinner
+	if opts.Progress.Enabled() {
+		opts.Progress.Emit(progress.Event{
+			Event:  "merge_start",
+			Clips:  len(inputFiles),
+			Output: filepath.Base(destPath),
+		})
+	} else {
+		spin = u.StartSpinner(fmt.Sprintf("%s Combining %d clips into %s...", u.TagMerge(), len(inputFiles), filepath.Base(destPath)))
+	}
 	cmd := exec.CommandContext(ctx, ffmpegBin,
 		"-hide_banner",
 		"-loglevel", "error",
@@ -371,7 +442,9 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Run(); err != nil {
-		spin.Stop("")
+		if spin != nil {
+			spin.Stop("")
+		}
 		_ = os.Remove(partPath)
 		errMsg := strings.TrimSpace(stderrBuf.String())
 		if errMsg != "" {
@@ -379,7 +452,9 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 		}
 		return fmt.Errorf("ffmpeg merge failed: %w", err)
 	}
-	spin.Stop(fmt.Sprintf("%s Combined %d clips into %s", u.TagMerge(), len(inputFiles), filepath.Base(destPath)))
+	if spin != nil {
+		spin.Stop(fmt.Sprintf("%s Combined %d clips into %s", u.TagMerge(), len(inputFiles), filepath.Base(destPath)))
+	}
 
 	if err := replaceFile(partPath, destPath); err != nil {
 		return fmt.Errorf("finalize merged video %q: %w", destPath, err)

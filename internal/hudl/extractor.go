@@ -23,16 +23,20 @@ import (
 	"github.com/morellonet/hudlexporter/internal/ui"
 )
 
+const EnvNonInteractive = "HUDLEXPORTER_NONINTERACTIVE"
+
 // ExtractOptions configures how Hudl pages and clips are extracted.
 type ExtractOptions struct {
-	BrowserPath string
-	Angle       string // Optional camera angle name (e.g. "Tactical", "Left", "Center", "Right", or "all")
-	ShowBrowser bool
-	Verbose     bool
-	DebugDump   bool
-	Timeout     time.Duration
-	LogWriter   io.Writer
-	UI          *ui.UI
+	BrowserPath    string
+	Angle          string // Optional camera angle name (e.g. "Tactical", "Left", "Center", "Right", or "all")
+	ShowBrowser    bool
+	NonInteractive bool
+	Quiet          bool
+	Verbose        bool
+	DebugDump      bool
+	Timeout        time.Duration
+	LogWriter      io.Writer
+	UI             *ui.UI
 }
 
 type interceptedMedia struct {
@@ -73,6 +77,11 @@ func Extract(ctx context.Context, parsed *ParsedURL, opts ExtractOptions) (*Extr
 	}
 	if !needsLogin {
 		return res, nil
+	}
+
+	nonInteractive := opts.NonInteractive || strings.TrimSpace(os.Getenv(EnvNonInteractive)) == "1" || strings.EqualFold(strings.TrimSpace(os.Getenv(EnvNonInteractive)), "true")
+	if nonInteractive {
+		return nil, ErrAuthRequired
 	}
 
 	// Seamless interactive login fallback: open visible browser directly to the target URL
@@ -207,7 +216,7 @@ func extractOnce(ctx context.Context, parsed *ParsedURL, opts ExtractOptions, he
 	var spin *ui.Spinner
 	if opts.Verbose {
 		fmt.Fprintf(opts.LogWriter, "%s Loading %s\n", opts.UI.TagExtract(), parsed.Normalized)
-	} else {
+	} else if !opts.Quiet {
 		spin = opts.UI.StartSpinner(fmt.Sprintf("%s Loading %s", opts.UI.TagExtract(), opts.UI.Dim(parsed.Normalized)))
 	}
 	defer func() {
@@ -571,7 +580,7 @@ func extractHudlGraphQL(payloads []capturedJSON, anglePref string, defaultHeader
 		} `json:"data"`
 	}
 
-	pickStreams := func(streams []gqlStream, defaultID string) ([]AngleStream, []string, error) {
+	pickStreams := func(streams []gqlStream, defaultID string) ([]AngleStream, []AngleStream, []string, error) {
 		var ready []AngleStream
 		var names []string
 		for _, s := range streams {
@@ -598,29 +607,29 @@ func extractHudlGraphQL(payloads []capturedJSON, anglePref string, defaultHeader
 			names = append(names, name)
 		}
 		if len(ready) == 0 {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 
 		pref := strings.TrimSpace(anglePref)
 		if strings.EqualFold(pref, "all") {
-			return ready, names, nil
+			return ready, ready, names, nil
 		}
 		if pref != "" {
 			for _, st := range ready {
 				if strings.EqualFold(st.Name, pref) {
-					return []AngleStream{st}, names, nil
+					return []AngleStream{st}, ready, names, nil
 				}
 			}
-			return nil, names, fmt.Errorf("camera angle %q not found (available: %s)", pref, strings.Join(names, ", "))
+			return nil, ready, names, fmt.Errorf("camera angle %q not found (available: %s)", pref, strings.Join(names, ", "))
 		}
 
 		// Default: prefer defaultStreamId, else first ready stream.
 		for _, st := range ready {
 			if st.Default {
-				return []AngleStream{st}, names, nil
+				return []AngleStream{st}, ready, names, nil
 			}
 		}
-		return []AngleStream{ready[0]}, names, nil
+		return []AngleStream{ready[0]}, ready, names, nil
 	}
 
 	// Pass 1: Playlists (explicit user clips with startTimeMs / endTimeMs)
@@ -641,7 +650,7 @@ func extractHudlGraphQL(payloads []capturedJSON, anglePref string, defaultHeader
 			}
 			var clips []Clip
 			for _, item := range pl.Clips.Items {
-				chosen, allAngles, err := pickStreams(item.Streams, item.DefaultStreamID)
+				chosen, allStreams, allAngles, err := pickStreams(item.Streams, item.DefaultStreamID)
 				if err != nil {
 					return "", nil, err
 				}
@@ -676,6 +685,7 @@ func extractHudlGraphQL(payloads []capturedJSON, anglePref string, defaultHeader
 						Description:     strings.TrimSpace(item.Description),
 						Angle:           st.Name,
 						AvailableAngles: allAngles,
+						AllStreams:      allStreams,
 						StartTime:       startSec,
 						EndTime:         endSec,
 						Duration:        durSec,
@@ -708,7 +718,7 @@ func extractHudlGraphQL(payloads []capturedJSON, anglePref string, defaultHeader
 			if len(v.Streams) == 0 {
 				continue
 			}
-			chosen, allAngles, err := pickStreams(v.Streams, v.DefaultStreamID)
+			chosen, allStreams, allAngles, err := pickStreams(v.Streams, v.DefaultStreamID)
 			if err != nil {
 				return "", nil, err
 			}
@@ -724,6 +734,7 @@ func extractHudlGraphQL(payloads []capturedJSON, anglePref string, defaultHeader
 					Title:           title,
 					Angle:           st.Name,
 					AvailableAngles: allAngles,
+					AllStreams:      allStreams,
 					Duration:        durSec,
 					StreamURL:       st.StreamURL,
 					Format:          st.Format,

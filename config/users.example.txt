@@ -1,0 +1,18 @@
+# hudlexporter authorized users — copy to config/users.txt (chmod 600 config/users.txt)
+# Mounted read-only at /config/users.txt and hot-reloaded automatically (no restart needed).
+#
+# Format (whitespace-separated, one user per line; lines starting with # are comments):
+#   <name>  <password | google | ->  <rw | ro>  [disabled]
+#
+# Notes:
+#   - Set column 2 to "google" for Google OAuth sign-in (column 1 must be their Google email).
+#   - Set column 2 to a plaintext password for manually created local accounts.
+#   - Append "disabled" as a 4th column to revoke a user's access immediately without deleting the line.
+#   - Add "anonymous - ro" to allow unauthenticated access alongside named accounts.
+#   - If config/users.txt does not exist, hudlexporter runs in zero-friction open mode.
+#
+# Examples:
+# coach@example.com       google                rw
+# assistant@example.com   google                rw
+# guest-coach             strong-passphrase-123 rw
+# former-coach            old-password          rw   disabled

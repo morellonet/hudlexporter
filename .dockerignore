@@ -1,0 +1,6 @@
+# Strict allowlist — never send .env, config/users.txt, local data, or git history to the build context.
+*
+!go.mod
+!go.sum
+!cmd/**
+!internal/**

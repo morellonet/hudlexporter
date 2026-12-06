@@ -33,10 +33,10 @@ To update to the newest version anytime:
 brew update && brew upgrade hudlexporter
 ```
 
-*(Without Homebrew, download the latest binary directly after installing `ffmpeg`:)*
+*(Without Homebrew, download the latest Apple Silicon binary directly after installing `ffmpeg`:)*
 
 ```bash
-arch=$(uname -m | sed 's/x86_64/amd64/'); curl -fsSL "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-${arch}.tar.gz" | tar -xz hudlexporter && chmod +x hudlexporter
+curl -fsSL "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-arm64.tar.gz" | tar -xz hudlexporter && chmod +x hudlexporter
 ```
 
 #### Windows (open **PowerShell**)
@@ -201,13 +201,12 @@ Download the latest archive for your OS and architecture from [**GitHub Releases
 | Platform | Architecture | Direct Latest Download |
 |---|---|---|
 | macOS | Apple Silicon (`arm64`) | [`hudlexporter-darwin-arm64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-arm64.tar.gz) |
-| macOS | Intel (`amd64`) | [`hudlexporter-darwin-amd64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-amd64.tar.gz) |
 | Linux | x86_64 (`amd64`) | [`hudlexporter-linux-amd64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-linux-amd64.tar.gz) |
 | Linux | ARM64 (`arm64`) | [`hudlexporter-linux-arm64.tar.gz`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-linux-arm64.tar.gz) |
 | Windows | x86_64 (`amd64`) | [`hudlexporter-windows-amd64.zip`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-windows-amd64.zip) |
 | Windows | ARM64 (`arm64`) | [`hudlexporter-windows-arm64.zip`](https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-windows-arm64.zip) |
 
-Versioned archives (`hudlexporter_<version>_<os>_<arch>.*`), `checksums.txt` (SHA-256), and GitHub Artifact Build Provenance Attestations are attached to every release.
+Versioned archives (`hudlexporter_<version>_<os>_<arch>.*`), `compose.yaml`, `checksums.txt` (SHA-256), and GitHub Artifact Build Provenance Attestations are attached to every release.
 
 ### From Source (Go 1.27+)
 
@@ -222,6 +221,93 @@ go install github.com/morellonet/hudlexporter/cmd/hudlexporter@latest
    - **Windows:** `winget install Gyan.FFmpeg`
    - **Linux:** `sudo apt install ffmpeg` (or distro equivalent)
 2. **Chromium-based browser:** Auto-detects Google Chrome, Brave, Microsoft Edge, Arc, Chromium, or Vivaldi. If none is installed, `hudlexporter` automatically downloads a standalone Chromium binary on first use.
+
+---
+
+## Self-Hosted Web App (Docker Compose)
+
+For teams or coaches who prefer a **zero-install browser experience** (on laptops, iPads, or phones), `hudlexporter` also ships as a minimalistic, hardened Linux Docker image (`ghcr.io/morellonet/hudlexporter`) runnable anywhere with Docker Compose.
+
+![hudlexporter Web UI walkthrough](docs/web-demo.gif)
+
+### Built Around the Consistent `hudlexporter` CLI
+
+The web server (`hudlexporter-web`) does **not** re-implement Hudl authentication, GraphQL parsing, or `ffmpeg` extraction. Instead, it is a thin Go HTTP/SSE wrapper (with a zero-dependency `<20 KB` HTML5/CSS/JS frontend embedded via `//go:embed`) that invokes the exact same `hudlexporter` CLI binary as isolated subprocesses:
+
+- **Inspect once:** Runs `hudlexporter --list-clips --json --save-extract <tmp>` in the visitor's isolated session directory and caches the snapshot for 15 minutes.
+- **Export without re-launching Chromium:** Runs `hudlexporter --from-json <tmp> --progress-json` with the selected clips, camera angle, quality, and merge flag, streaming NDJSON progress straight to native HTML5 `<progress>` bars over Server-Sent Events (SSE).
+- **Fast RAM-backed delivery:** Writes clipped/merged `.mp4` files (or zero-compression `Store` `.zip` archives for multiple unmerged clips) to `tmpfs` and serves them directly to the browser with `Content-Length` and byte-range support before automatic TTL cleanup.
+
+```mermaid
+flowchart LR
+    Browser["Browser UI (HTML5 + SSE)<br/>Paste URL · Pick Clips/Angle · Download"]
+    Web["hudlexporter-web (Go)<br/>• Per-User Isolated Sessions<br/>• 15m Inspect Cache + Job Queue<br/>• Embedded Static Assets (//go:embed)"]
+    CLI["hudlexporter CLI Subprocess<br/>• --list-clips --json --save-extract<br/>• --from-json --progress-json<br/>• Headless Chromium + FFmpeg"]
+    Tmp["tmpfs /tmp (RAM Disk)<br/>noexec, nosuid, nodev · Auto-TTL"]
+
+    Browser <-->|"HTTPS · SSE Progress · Binary Auth Canvas"| Web
+    Web -->|"Subprocess exec + NDJSON"| CLI
+    CLI -->|"Lossless .mp4 / Store .zip"| Tmp
+    Tmp -->|"http.ServeContent"| Browser
+```
+
+### Deploy with Docker Compose
+
+Download [`compose.yaml`](compose.yaml) (also attached to every GitHub Release alongside `env.example` and `config/users.example.txt`) and start the container:
+
+```bash
+mkdir -p data config
+curl -fsSLO https://raw.githubusercontent.com/morellonet/hudlexporter/main/compose.yaml
+docker compose up -d
+```
+
+Open `http://127.0.0.1:8080` in any browser (set `HUDLEXPORTER_BIND=8080` in `.env` to listen on all interfaces). Each visitor signs into their own isolated Hudl session inside the browser modal (stored in `./data` and automatically pruned after `HUDLEXPORTER_SESSION_TTL`).
+
+### Authentication (Google OAuth + `users.txt`)
+
+When `config/users.txt` does **not** exist, `hudlexporter` runs in zero-friction open mode. To restrict access to authorized coaches or family members using **Google Sign-In** and/or **manually created password accounts**:
+
+1. Copy the example config files and restrict their permissions:
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/morellonet/hudlexporter/main/env.example
+   curl -fsSL https://raw.githubusercontent.com/morellonet/hudlexporter/main/config/users.example.txt -o config/users.txt
+   cp env.example .env
+   chmod 600 .env config/users.txt
+   ```
+2. Add users to `config/users.txt` (mounted **read-only** at `/config/users.txt` and hot-reloaded automatically — no container restart needed):
+   ```text
+   # Format: <name>  <password | google | ->  <rw | ro>  [disabled]
+   coach@example.com       google                rw
+   assistant@example.com   google                rw
+   guest-coach             strong-passphrase-123 rw
+   # former-coach          old-password          rw   disabled
+   ```
+3. Configure `.env`:
+   - Set `SESSION_KEY` (`openssl rand -hex 32`) so signed 180-day login cookies survive container restarts.
+   - For Google Sign-In, create a Web Application OAuth client in Google Cloud Console with authorized redirect URI `https://<your-domain>/auth/google/callback`, then set `BASE_URL`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET` in `.env`.
+   - When running behind a reverse proxy (Caddy/Nginx/Traefik), set `TRUSTED_PROXIES` (e.g. `172.16.0.0/12,10.0.0.0/8,127.0.0.1/32`) for accurate rate-limit IP tracking.
+4. Start or reload with `docker compose up -d`. Each signed-in user gets their own isolated Hudl browser session bound to their account.
+
+| Environment Variable | Default | Description |
+|---|---|---|
+| `HUDLEXPORTER_BIND` | `127.0.0.1:8080` | Host bind address (`8080` to expose on LAN, or attach to a reverse-proxy network) |
+| `PUID` / `PGID` | `1000` / `1000` | Unprivileged container UID/GID matching `./data` and `./config` ownership |
+| `SESSION_KEY` | *(random)* | HMAC key for signed session & OAuth cookies (`openssl rand -hex 32`) |
+| `BASE_URL` | *(empty)* | External HTTPS origin for Google OAuth callback (`https://hudl.example.com`) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(empty)* | Google OAuth 2.0 credentials (uses Authorization Code + PKCE `S256` + `nonce`) |
+| `TRUSTED_PROXIES` | *(empty)* | Comma-separated proxy CIDRs trusted for `X-Real-IP` login rate limiting |
+| `HUDLEXPORTER_ACCESS_CODE` | *(empty)* | Optional legacy shared passcode (ignored when `config/users.txt` exists) |
+| `HUDLEXPORTER_MAX_CONCURRENT` | `2` | Maximum concurrent CLI/`ffmpeg` export jobs (extra requests queue cleanly) |
+| `HUDLEXPORTER_SESSION_TTL` | `24h` | Idle timeout before per-user Hudl browser profiles are pruned |
+| `HUDLEXPORTER_JOB_TTL` | `30m` | Retention period for completed download files in `tmpfs` |
+
+### Container Security Hardening
+
+Both [`Dockerfile`](Dockerfile) and [`compose.yaml`](compose.yaml) follow a minimal, defense-in-depth profile:
+- **Minimal Alpine Linux base (`alpine:3.21`):** Multi-stage static Go build with a strict allowlist [`.dockerignore`](.dockerignore) (`.env` and `config/users.txt` never enter the build context). Runtime contains only `chromium`, `ffmpeg`, `ca-certificates`, `tzdata`, `tini`, and `font-noto`. Multi-arch images (`linux/amd64` and `linux/arm64`) are published to GHCR with SBOM and build provenance attestations.
+- **Unprivileged & immutable:** Runs as non-root `${PUID}:${PGID}` (`1000:1000`) with root-owned `0555` binaries, `read_only: true`, `./config:/config:ro`, `cap_drop: [ALL]`, `no-new-privileges:true`, `cpus: 2`, `mem_limit: 4g`, `memswap_limit: 4g`, and `pids_limit: 256`.
+- **RAM-only scratch space:** `/tmp` is mounted as `tmpfs` (`size=2g`) with `noexec,nosuid,nodev` and `0700` ownership so Chromium caches and temporary MP4 segments never hit disk.
+- **Verified in CI & scanned daily:** Every CI run validates `compose.yaml`, builds the image, boots it with full read-only/dropped-capability flags in both open and `/config/users.txt` authenticated modes, and checks `/healthz` + login enforcement. Daily Trivy scans automatically detect and rebuild the image whenever fixable OS, Chromium, or `ffmpeg` CVEs ship upstream.
 
 ---
 
@@ -297,17 +383,17 @@ This repository maintains itself via GitHub Actions:
 
 ```mermaid
 flowchart LR
-    Daily["Daily Cron (06:00 UTC)<br/>+ Dependabot"] --> Scan["govulncheck ./...<br/>+ Go Toolchain Check"]
-    Scan -->|Vulnerability / Go Patch| Fix["Update go.mod/go.sum<br/>+ vet + test -race + 6-arch build"]
-    Fix --> PR["Open fix(deps) PR<br/>(or Issue if unpatchable)"]
+    Daily["Daily Cron (06:00 UTC)<br/>+ Dependabot"] --> Scan["govulncheck ./...<br/>+ Trivy Container CVE Scan<br/>+ Go Toolchain Check"]
+    Scan -->|Vulnerability / Go or OS Patch| Fix["Update go.mod / rebuild Alpine<br/>+ vet + test -race + cross-build"]
+    Fix --> PR["Open fix(deps)/fix(docker) PR<br/>(or Issue if unpatchable)"]
     PR -->|Human Merge| RP["Release Please<br/>SemVer Bump + CHANGELOG.md"]
-    RP --> Rel["Build 6 OS/Arch Archives<br/>+ SHA-256 + Attestations<br/>-> GitHub Release"]
-    Rel --> Brew["Auto-update Formula/hudlexporter.rb<br/>(brew update && brew upgrade)"]
+    RP --> Rel["Build CLI Archives + Multi-Arch Docker<br/>+ SHA-256 + SBOM + Attestations"]
+    Rel --> Brew["Auto-update Formula/hudlexporter.rb<br/>& ghcr.io/morellonet/hudlexporter:latest"]
 ```
 
-- **CI ([ci.yml](.github/workflows/ci.yml)):** Runs `go vet`, `go test -race`, `govulncheck`, 6-target cross-builds on Linux, macOS, and Windows, and Homebrew formula syntax validation (`ruby -c`) for every PR and push to `main`.
-- **Daily Security Maintenance ([security-maintenance.yml](.github/workflows/security-maintenance.yml)):** Runs `govulncheck` and checks `go.dev/dl` daily. When a reachable vulnerability or Go security patch is detected, it upgrades dependencies/toolchain, verifies tests and cross-builds, and opens a `fix(deps)` PR (or opens a `security` issue if no upstream patch exists yet).
-- **Versioning, Releases & Homebrew ([release.yml](.github/workflows/release.yml)):** Uses [Release Please](https://github.com/googleapis/release-please) with Conventional Commits to update [`CHANGELOG.md`](CHANGELOG.md), bump SemVer, tag releases, publish signed/attested binaries for macOS, Linux, and Windows, and automatically update [`Formula/hudlexporter.rb`](Formula/hudlexporter.rb) with the new version and SHA-256 checksums so `brew update && brew upgrade hudlexporter` always delivers the latest release.
+- **CI ([ci.yml](.github/workflows/ci.yml)):** Runs `go vet`, `go test -race`, `govulncheck`, cross-builds (`darwin/arm64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`), Homebrew formula validation (`ruby -c`), and builds/smoke-tests the hardened `read_only` Docker image + `compose.yaml`.
+- **Daily Security Maintenance ([security-maintenance.yml](.github/workflows/security-maintenance.yml)):** Runs `govulncheck`, checks `go.dev/dl`, and runs **Trivy** against `ghcr.io/morellonet/hudlexporter:latest` daily. When fixable Go, Alpine, Chromium, or `ffmpeg` CVEs are detected, it verifies the patched build and opens a `fix(deps)` or `fix(docker)` PR automatically.
+- **Versioning, Releases, Homebrew & Docker ([release.yml](.github/workflows/release.yml)):** Uses [Release Please](https://github.com/googleapis/release-please) with Conventional Commits to update [`CHANGELOG.md`](CHANGELOG.md), bump SemVer, publish CLI archives + `compose.yaml` + attestations, update [`Formula/hudlexporter.rb`](Formula/hudlexporter.rb), and push multi-arch `linux/amd64,linux/arm64` images to `ghcr.io/morellonet/hudlexporter`.
 
 ---
 

@@ -1,0 +1,92 @@
+# Hardened Docker Compose deployment for hudlexporter web UI
+# Wraps the hudlexporter CLI inside a minimal, unprivileged Alpine Linux container.
+#
+# Quick start (open LAN / local access):
+#   mkdir -p data config
+#   docker compose up -d
+#   open http://localhost:8080
+#
+# Authenticated deployment (Google OAuth + config/users.txt):
+#   cp env.example .env                        # set SESSION_KEY, BASE_URL, GOOGLE_CLIENT_*
+#   cp config/users.example.txt config/users.txt
+#   chmod 600 .env config/users.txt
+#   docker compose up -d
+
+services:
+  hudlexporter:
+    image: ghcr.io/morellonet/hudlexporter:latest
+    container_name: hudlexporter
+    restart: unless-stopped
+
+    # Load optional secrets from .env without failing when .env is absent
+    env_file:
+      - path: .env
+        required: false
+
+    # Bind localhost by default if placing behind a reverse proxy (Caddy/Nginx/Traefik/Cloudflare Tunnel).
+    # Change to "8080:8080" (or HUDLEXPORTER_BIND=0.0.0.0:8080) to expose directly on your LAN.
+    ports:
+      - "${HUDLEXPORTER_BIND:-127.0.0.1:8080}:8080"
+
+    # Hardened container security profile
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 2
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 256
+    shm_size: 512m
+
+    # RAM-backed ephemeral scratch space for Chromium cache and FFmpeg clip staging
+    # (counts against mem_limit on cgroups v2, so keep size <= half of mem_limit)
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=2g,uid=${PUID:-1000},gid=${PGID:-1000},mode=1700
+
+    volumes:
+      # Persistent isolated per-user Hudl browser profiles (auto-cleaned after SESSION_TTL)
+      - ./data:/data:rw
+      # Optional hot-reloaded account allowlist (mounted read-only)
+      - ./config:/config:ro
+
+    environment:
+      TZ: "${TZ:-America/Chicago}"
+      # Account authentication (Google OAuth + users.txt)
+      # Omit config/users.txt for zero-friction open access.
+      USERS_FILE: "/config/users.txt"
+      SESSION_KEY: "${SESSION_KEY:-}"
+      BASE_URL: "${BASE_URL:-}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      # Optional legacy shared passcode (ignored when config/users.txt exists)
+      HUDLEXPORTER_ACCESS_CODE: "${HUDLEXPORTER_ACCESS_CODE:-}"
+      # Resource & retention tuning
+      HUDLEXPORTER_MAX_CONCURRENT: "${HUDLEXPORTER_MAX_CONCURRENT:-2}"
+      HUDLEXPORTER_SESSION_TTL: "${HUDLEXPORTER_SESSION_TTL:-24h}"
+      HUDLEXPORTER_JOB_TTL: "${HUDLEXPORTER_JOB_TTL:-30m}"
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Optional: attach to an existing internal reverse-proxy network (e.g. Caddy)
+    # and remove the `ports:` section above so the app is only reachable via TLS proxy.
+    # networks:
+    #   - edge-internal
+
+# networks:
+#   edge-internal:
+#     external: true

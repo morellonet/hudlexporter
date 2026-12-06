@@ -8,13 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing git tag to build and attach binaries to (e.g. v0.1.0)"
+        description: "Existing git tag to build and attach binaries/images to (e.g. v0.1.0)"
         required: true
         type: string
 
 permissions:
   contents: write
   pull-requests: write
+  packages: write
   id-token: write
   attestations: write
 
@@ -37,7 +38,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
   publish-binaries:
-    name: Build & Publish Cross-Platform Binaries
+    name: Build & Publish CLI Binaries & Homebrew
     needs: [release-please]
     if: |
       always() && (
@@ -78,7 +79,7 @@ jobs:
           go vet ./...
           go test -race ./...
 
-      - name: Build macOS, Linux, and Windows release archives
+      - name: Build Apple Silicon macOS, Linux, and Windows release archives
         env:
           CGO_ENABLED: "0"
           TAG: ${{ steps.meta.outputs.tag }}
@@ -117,7 +118,6 @@ jobs:
           }
 
           build_target darwin arm64
-          build_target darwin amd64
           build_target linux amd64
           build_target linux arm64
           build_target windows amd64
@@ -142,7 +142,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "hudlexporter ${TAG}" --generate-notes
           fi
-          gh release upload "$TAG" dist/hudlexporter*.tar.gz dist/hudlexporter*.zip dist/checksums.txt --clobber
+          gh release upload "$TAG" dist/hudlexporter*.tar.gz dist/hudlexporter*.zip dist/checksums.txt compose.yaml env.example config/users.example.txt --clobber
 
       - name: Update Homebrew formula on main
         env:
@@ -160,3 +160,65 @@ jobs:
             git commit -m "chore(homebrew): update formula to ${TAG} [skip ci]"
             git push origin main
           fi
+
+  publish-docker:
+    name: Build & Push Multi-Arch Docker Image (GHCR)
+    needs: [release-please]
+    if: |
+      always() && (
+        github.event_name == 'workflow_dispatch' ||
+        startsWith(github.ref, 'refs/tags/v') ||
+        needs.release-please.outputs.release_created == 'true'
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ needs.release-please.outputs.tag_name }}"
+          fi
+          VERSION="${TAG#v}"
+          MINOR="${VERSION%.*}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "minor=v${MINOR}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Validate compose.yaml
+        run: docker compose -f compose.yaml config -q
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch Linux Docker image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: true
+          sbom: true
+          build-args: |
+            VERSION=${{ steps.meta.outputs.tag }}
+          tags: |
+            ghcr.io/morellonet/hudlexporter:${{ steps.meta.outputs.tag }}
+            ghcr.io/morellonet/hudlexporter:${{ steps.meta.outputs.minor }}
+            ghcr.io/morellonet/hudlexporter:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

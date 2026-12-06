@@ -63,13 +63,20 @@ func ProfileDir() (string, error) {
 
 // EnsureProfileDir creates the persistent browser profile directory with 0700 permissions.
 func EnsureProfileDir() (string, error) {
-	if _, err := EnsureDir(); err != nil {
-		return "", err
-	}
-	profile, err := ProfileDir()
+	dir, err := Dir()
 	if err != nil {
 		return "", err
 	}
+	return EnsureProfileDirIn(dir)
+}
+
+// EnsureProfileDirIn creates <baseDir>/browser-profile with restrictive 0700 permissions.
+func EnsureProfileDirIn(baseDir string) (string, error) {
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		return "", fmt.Errorf("create config directory %q: %w", baseDir, err)
+	}
+	_ = os.Chmod(baseDir, 0o700)
+	profile := filepath.Join(baseDir, "browser-profile")
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		return "", fmt.Errorf("create browser profile directory %q: %w", profile, err)
 	}
@@ -88,10 +95,16 @@ func MetaPath() (string, error) {
 
 // LoadSessionMeta loads session.json if it exists. Returns (nil, nil) if not found.
 func LoadSessionMeta() (*SessionMeta, error) {
-	path, err := MetaPath()
+	dir, err := Dir()
 	if err != nil {
 		return nil, err
 	}
+	return LoadSessionMetaIn(dir)
+}
+
+// LoadSessionMetaIn loads <baseDir>/session.json if it exists. Returns (nil, nil) if not found.
+func LoadSessionMetaIn(baseDir string) (*SessionMeta, error) {
+	path := filepath.Join(baseDir, "session.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -108,13 +121,20 @@ func LoadSessionMeta() (*SessionMeta, error) {
 
 // SaveSessionMeta persists session.json with restrictive 0600 permissions.
 func SaveSessionMeta(meta *SessionMeta) error {
-	if _, err := EnsureDir(); err != nil {
-		return err
-	}
-	path, err := MetaPath()
+	dir, err := Dir()
 	if err != nil {
 		return err
 	}
+	return SaveSessionMetaIn(dir, meta)
+}
+
+// SaveSessionMetaIn persists <baseDir>/session.json with restrictive 0600 permissions.
+func SaveSessionMetaIn(baseDir string, meta *SessionMeta) error {
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		return fmt.Errorf("create config directory %q: %w", baseDir, err)
+	}
+	_ = os.Chmod(baseDir, 0o700)
+	path := filepath.Join(baseDir, "session.json")
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal session metadata: %w", err)

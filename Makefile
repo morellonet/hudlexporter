@@ -22,11 +22,10 @@ vet:
 clean:
 	rm -rf $(BIN_DIR) dist
 
-# Cross-platform builds (zero CGO required)
+# Cross-platform builds (zero CGO required; Apple Silicon only for macOS)
 release-all:
 	@mkdir -p dist
 	GOOS=darwin  GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o dist/$(APP_NAME)-darwin-arm64 $(PKG)
-	GOOS=darwin  GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o dist/$(APP_NAME)-darwin-amd64 $(PKG)
 	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o dist/$(APP_NAME)-windows-amd64.exe $(PKG)
 	GOOS=windows GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o dist/$(APP_NAME)-windows-arm64.exe $(PKG)
 	GOOS=linux   GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o dist/$(APP_NAME)-linux-amd64 $(PKG)

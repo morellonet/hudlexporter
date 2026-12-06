@@ -21,12 +21,15 @@ import (
 const (
 	HudlLoginURL = "https://www.hudl.com/login"
 	HudlHomeURL  = "https://www.hudl.com/home"
+	EnvNoSandbox = "HUDLEXPORTER_NO_SANDBOX"
 )
 
 // LaunchOptions controls how the persistent Hudl browser session is started.
 type LaunchOptions struct {
 	Headless    bool
 	BrowserPath string
+	ProfileDir  string // Optional override for isolated per-user browser profiles
+	NoSandbox   bool
 	Verbose     bool
 	LogWriter   io.Writer
 	UI          *ui.UI
@@ -43,9 +46,18 @@ type Session struct {
 // Launch starts a Chromium-based browser using hudlexporter's persistent user-data directory.
 // Closing the returned Session flushes cookies and localStorage to disk without deleting the profile.
 func Launch(ctx context.Context, opts LaunchOptions) (*Session, error) {
-	profileDir, err := config.EnsureProfileDir()
-	if err != nil {
-		return nil, err
+	profileDir := strings.TrimSpace(opts.ProfileDir)
+	if profileDir == "" {
+		var err error
+		profileDir, err = config.EnsureProfileDir()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := os.MkdirAll(profileDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create browser profile directory %q: %w", profileDir, err)
+		}
+		_ = os.Chmod(profileDir, 0o700)
 	}
 
 	info, err := DetectBrowser(opts.BrowserPath)
@@ -67,11 +79,13 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Session, error) {
 		logf("using %s (%s)", info.Name, info.Path)
 	}
 
+	noSandbox := opts.NoSandbox || isTruthyEnv(os.Getenv(EnvNoSandbox))
+
 	l := launcher.New().
 		UserDataDir(profileDir).
 		Headless(opts.Headless).
 		Leakless(false). // Avoid triggering macOS Gatekeeper / Windows Defender false positives
-		NoSandbox(false)
+		NoSandbox(noSandbox)
 
 	if info.Path != "" {
 		l = l.Bin(info.Path)
@@ -81,7 +95,12 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Session, error) {
 	l = l.Delete("enable-automation").
 		Set("disable-blink-features", "AutomationControlled").
 		Set("no-first-run").
-		Set("no-default-browser-check")
+		Set("no-default-browser-check").
+		Set("disable-dev-shm-usage")
+
+	if noSandbox {
+		l = l.Set("disable-gpu")
+	}
 
 	if !opts.Headless {
 		l = l.Set("window-size", "1280,860")
@@ -357,4 +376,13 @@ func VerifySession(ctx context.Context, opts LaunchOptions) (bool, string, error
 		return false, "", err
 	}
 	return IsAuthenticatedHudlURL(info.URL), info.URL, nil
+}
+
+func isTruthyEnv(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }

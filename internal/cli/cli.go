@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,32 +16,41 @@ import (
 	"github.com/morellonet/hudlexporter/internal/config"
 	"github.com/morellonet/hudlexporter/internal/downloader"
 	"github.com/morellonet/hudlexporter/internal/hudl"
+	"github.com/morellonet/hudlexporter/internal/progress"
 	"github.com/morellonet/hudlexporter/internal/ui"
 )
+
+// ExitCodeAuthRequired is returned when --non-interactive extraction requires Hudl authentication.
+const ExitCodeAuthRequired = 3
 
 // Version is set at build time via -ldflags.
 var Version = "dev"
 
 // Options holds all parsed CLI options.
 type Options struct {
-	Output      string
-	OutputDir   string
-	Clips       string
-	Angle       string
-	ListClips   bool
-	Merge       bool
-	KeepParts   bool
-	Quality     string
-	Overwrite   bool
-	BrowserPath string
-	ShowBrowser bool
-	NoColor     bool
-	Verbose     bool
-	DebugDump   bool
-	Verify      bool
-	TimeoutSec  int
-	ShowHelp    bool
-	ShowVersion bool
+	Output         string
+	OutputDir      string
+	Clips          string
+	Angle          string
+	ListClips      bool
+	Merge          bool
+	KeepParts      bool
+	Quality        string
+	Overwrite      bool
+	BrowserPath    string
+	ShowBrowser    bool
+	NoColor        bool
+	JSONOutput     bool
+	SaveExtract    string
+	FromJSON       string
+	ProgressJSON   bool
+	NonInteractive bool
+	Verbose        bool
+	DebugDump      bool
+	Verify         bool
+	TimeoutSec     int
+	ShowHelp       bool
+	ShowVersion    bool
 }
 
 // Run executes the hudlexporter CLI and returns an exit code.
@@ -52,10 +63,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	opts, positional, err := ParseArgs(args)
-	u := ui.New(stdout, stderr, opts.NoColor)
+	u := ui.New(stdout, stderr, opts.NoColor || opts.JSONOutput || opts.ProgressJSON)
+	prog := progress.New(stderr, opts.ProgressJSON)
+
 	if err != nil {
-		printError(u, err)
-		fmt.Fprintf(stderr, "  %s\n", u.Dim("Run 'hudlexporter --help' for usage."))
+		emitError(u, prog, err)
+		if !opts.ProgressJSON {
+			fmt.Fprintf(stderr, "  %s\n", u.Dim("Run 'hudlexporter --help' for usage."))
+		}
 		return 2
 	}
 
@@ -68,12 +83,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	if len(positional) == 0 {
+	if len(positional) == 0 && opts.FromJSON == "" {
 		PrintUsage(stderr)
 		return 2
 	}
 
-	cmd := strings.ToLower(strings.TrimSpace(positional[0]))
+	cmd := ""
+	if len(positional) > 0 {
+		cmd = strings.ToLower(strings.TrimSpace(positional[0]))
+	}
 	switch cmd {
 	case "help":
 		PrintUsage(stdout)
@@ -83,25 +101,28 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "login":
 		if err := runLogin(ctx, opts, u); err != nil {
-			printError(u, err)
+			emitError(u, prog, err)
 			return 1
 		}
 		return 0
 	case "logout":
 		if err := runLogout(u); err != nil {
-			printError(u, err)
+			emitError(u, prog, err)
 			return 1
 		}
 		return 0
 	case "status":
 		if err := runStatus(ctx, opts, u); err != nil {
-			printError(u, err)
+			emitError(u, prog, err)
 			return 1
 		}
 		return 0
 	default:
-		if err := runExport(ctx, positional, opts, u); err != nil {
-			printError(u, err)
+		if err := runExport(ctx, positional, opts, u, prog); err != nil {
+			emitError(u, prog, err)
+			if errors.Is(err, hudl.ErrAuthRequired) {
+				return ExitCodeAuthRequired
+			}
 			return 1
 		}
 		return 0
@@ -118,11 +139,13 @@ func ParseArgs(args []string) (Options, []string, error) {
 	valueFlags := map[string]bool{
 		"-o": true, "--output": true,
 		"-P": true, "--paths": true,
-		"--clips":   true,
-		"--angle":   true,
+		"--clips":        true,
+		"--angle":        true,
 		"-q": true, "--quality": true,
-		"--browser": true,
-		"--timeout": true,
+		"--browser":      true,
+		"--save-extract": true,
+		"--from-json":    true,
+		"--timeout":      true,
 	}
 
 	// Reorder arguments so flags come before positional arguments, unless separated by "--".
@@ -169,6 +192,11 @@ func ParseArgs(args []string) (Options, []string, error) {
 	fs.StringVar(&opts.BrowserPath, "browser", "", "")
 	fs.BoolVar(&opts.ShowBrowser, "show-browser", false, "")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "")
+	fs.BoolVar(&opts.JSONOutput, "json", false, "")
+	fs.StringVar(&opts.SaveExtract, "save-extract", "", "")
+	fs.StringVar(&opts.FromJSON, "from-json", "", "")
+	fs.BoolVar(&opts.ProgressJSON, "progress-json", false, "")
+	fs.BoolVar(&opts.NonInteractive, "non-interactive", false, "")
 	fs.BoolVar(&opts.Verbose, "v", false, "")
 	fs.BoolVar(&opts.Verbose, "verbose", false, "")
 	fs.BoolVar(&opts.DebugDump, "debug-dump", false, "")
@@ -265,74 +293,133 @@ func runStatus(ctx context.Context, opts Options, u *ui.UI) error {
 	return nil
 }
 
-func runExport(ctx context.Context, urls []string, opts Options, u *ui.UI) error {
+func runExport(ctx context.Context, urls []string, opts Options, u *ui.UI, prog *progress.Emitter) error {
+	if opts.FromJSON != "" {
+		res, err := hudl.LoadExtractSnapshot(opts.FromJSON)
+		if err != nil {
+			return err
+		}
+		if opts.Angle != "" {
+			res, err = hudl.ApplyAngleSelection(res, opts.Angle)
+			if err != nil {
+				return err
+			}
+		}
+		return processExtractResult(ctx, res, opts, u, prog)
+	}
+
 	for _, rawURL := range urls {
 		parsed, err := hudl.ParseURL(rawURL)
 		if err != nil {
 			return err
 		}
 
+		prog.Emit(progress.Event{Event: "extract_start", URL: parsed.Normalized})
 		result, err := hudl.Extract(ctx, parsed, hudl.ExtractOptions{
-			BrowserPath: opts.BrowserPath,
-			Angle:       opts.Angle,
-			ShowBrowser: opts.ShowBrowser,
-			Verbose:     opts.Verbose,
-			DebugDump:   opts.DebugDump,
-			Timeout:     time.Duration(opts.TimeoutSec) * time.Second,
-			LogWriter:   u.Err,
-			UI:          u,
+			BrowserPath:    opts.BrowserPath,
+			Angle:          opts.Angle,
+			ShowBrowser:    opts.ShowBrowser,
+			NonInteractive: opts.NonInteractive,
+			Quiet:          opts.JSONOutput || opts.ProgressJSON,
+			Verbose:        opts.Verbose,
+			DebugDump:      opts.DebugDump,
+			Timeout:        time.Duration(opts.TimeoutSec) * time.Second,
+			LogWriter:      u.Err,
+			UI:             u,
 		})
 		if err != nil {
 			return err
 		}
 
+		if opts.SaveExtract != "" {
+			if err := hudl.SaveExtractSnapshot(opts.SaveExtract, result); err != nil {
+				return err
+			}
+		}
+
+		prog.Emit(progress.Event{Event: "extract_done", Title: result.Title, Clips: len(result.Clips)})
+
+		if err := processExtractResult(ctx, result, opts, u, prog); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func processExtractResult(ctx context.Context, result *hudl.ExtractResult, opts Options, u *ui.UI, prog *progress.Emitter) error {
+	if opts.ListClips && opts.JSONOutput {
+		enc := json.NewEncoder(u.Out)
+		enc.SetEscapeHTML(false)
+		return enc.Encode(result)
+	}
+
+	if !opts.ProgressJSON {
 		fmt.Fprintf(u.Out, "\n%s %s %s\n",
 			u.Bold("Title:"),
 			u.Bold(result.Title),
 			u.Dim(fmt.Sprintf("(%d clip%s found)", len(result.Clips), plural(len(result.Clips)))),
 		)
+	}
 
-		if opts.ListClips {
-			printClipTable(u, result.Clips)
-			continue
+	if opts.ListClips {
+		printClipTable(u, result.Clips)
+		return nil
+	}
+
+	indices, err := hudl.ParseClipSelection(opts.Clips, len(result.Clips))
+	if err != nil {
+		return err
+	}
+
+	selected := make([]hudl.Clip, 0, len(indices))
+	for _, idx := range indices {
+		selected = append(selected, result.Clips[idx-1])
+	}
+
+	dlOpts := downloader.Options{
+		OutputDir: opts.OutputDir,
+		Template:  opts.Output,
+		Quality:   opts.Quality,
+		Overwrite: opts.Overwrite,
+		Merge:     opts.Merge,
+		KeepParts: opts.KeepParts,
+		Verbose:   opts.Verbose,
+		LogWriter: u.Err,
+		UI:        u,
+		Progress:  prog,
+	}
+
+	var downloadedFiles []string
+	var tempMergeDir string
+
+	if opts.Merge && len(selected) > 1 && !opts.KeepParts {
+		var tErr error
+		tempMergeDir, tErr = os.MkdirTemp("", "hudlexporter-clips-*")
+		if tErr != nil {
+			return fmt.Errorf("create temp clip directory: %w", tErr)
 		}
+		defer os.RemoveAll(tempMergeDir)
+	}
 
-		indices, err := hudl.ParseClipSelection(opts.Clips, len(result.Clips))
-		if err != nil {
-			return err
-		}
-
-		selected := make([]hudl.Clip, 0, len(indices))
-		for _, idx := range indices {
-			selected = append(selected, result.Clips[idx-1])
-		}
-
-		dlOpts := downloader.Options{
-			OutputDir: opts.OutputDir,
-			Template:  opts.Output,
-			Quality:   opts.Quality,
-			Overwrite: opts.Overwrite,
-			Merge:     opts.Merge,
-			KeepParts: opts.KeepParts,
-			Verbose:   opts.Verbose,
-			LogWriter: u.Err,
-			UI:        u,
-		}
-
-		var downloadedFiles []string
-		var tempMergeDir string
-
-		if opts.Merge && len(selected) > 1 && !opts.KeepParts {
-			var tErr error
-			tempMergeDir, tErr = os.MkdirTemp("", "hudlexporter-clips-*")
-			if tErr != nil {
-				return fmt.Errorf("create temp clip directory: %w", tErr)
-			}
-			defer os.RemoveAll(tempMergeDir)
-		}
-
+	if !opts.ProgressJSON {
 		fmt.Fprintln(u.Err)
-		for i, clip := range selected {
+	}
+	for i, clip := range selected {
+		dlOpts.ClipStepIndex = i + 1
+		dlOpts.ClipStepTotal = len(selected)
+
+		if prog.Enabled() {
+			prog.Emit(progress.Event{
+				Event:     "clip_start",
+				Index:     i + 1,
+				Total:     len(selected),
+				ClipIndex: clip.Index,
+				Title:     clip.Title,
+				Angle:     clip.Angle,
+				Duration:  clip.EffectiveDuration(),
+			})
+		} else {
 			timing := ""
 			if clip.IsTimeSliced() {
 				timing = u.Dim(fmt.Sprintf(" (%s -> %s · %.1fs)", formatDuration(clip.StartTime), formatDuration(clip.EndTime), clip.EffectiveDuration()))
@@ -344,35 +431,75 @@ func runExport(ctx context.Context, urls []string, opts Options, u *ui.UI) error
 				angleTag = " " + u.Dim("["+clip.Angle+"]")
 			}
 			fmt.Fprintf(u.Err, "%s %s%s%s\n", u.TagStep(i+1, len(selected)), u.Bold(clip.Title), angleTag, timing)
-
-			var destPath string
-			if tempMergeDir != "" {
-				destPath = filepath.Join(tempMergeDir, fmt.Sprintf("clip_%04d.mp4", clip.Index))
-			} else {
-				destPath = downloader.ResolveOutputPath(opts.OutputDir, opts.Output, result.Title, clip, len(selected))
-			}
-
-			if err := downloader.DownloadClip(ctx, clip, destPath, dlOpts); err != nil {
-				return fmt.Errorf("clip #%d (%s): %w", clip.Index, clip.Title, err)
-			}
-			downloadedFiles = append(downloadedFiles, destPath)
 		}
 
-		fmt.Fprintln(u.Out)
-		if opts.Merge && len(downloadedFiles) > 1 {
-			mergedPath := resolveMergedOutputPath(opts.OutputDir, opts.Output, result.Title)
-			if err := downloader.MergeClips(ctx, downloadedFiles, mergedPath, dlOpts); err != nil {
-				return err
-			}
-			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %s%s", mergedPath, fileSizeSuffix(mergedPath))))
-		} else if len(downloadedFiles) == 1 {
-			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %s%s", downloadedFiles[0], fileSizeSuffix(downloadedFiles[0]))))
+		var destPath string
+		if tempMergeDir != "" {
+			destPath = filepath.Join(tempMergeDir, fmt.Sprintf("clip_%04d.mp4", clip.Index))
 		} else {
-			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %d clips.", len(downloadedFiles))))
+			destPath = downloader.ResolveOutputPath(opts.OutputDir, opts.Output, result.Title, clip, len(selected))
+		}
+
+		if err := downloader.DownloadClip(ctx, clip, destPath, dlOpts); err != nil {
+			return fmt.Errorf("clip #%d (%s): %w", clip.Index, clip.Title, err)
+		}
+		downloadedFiles = append(downloadedFiles, destPath)
+	}
+
+	var finalFiles []string
+	if opts.Merge && len(downloadedFiles) > 1 {
+		mergedPath := resolveMergedOutputPath(opts.OutputDir, opts.Output, result.Title)
+		if err := downloader.MergeClips(ctx, downloadedFiles, mergedPath, dlOpts); err != nil {
+			return err
+		}
+		finalFiles = []string{mergedPath}
+		if !opts.ProgressJSON {
+			fmt.Fprintln(u.Out)
+			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %s%s", mergedPath, fileSizeSuffix(mergedPath))))
+		}
+	} else {
+		finalFiles = downloadedFiles
+		if !opts.ProgressJSON {
+			fmt.Fprintln(u.Out)
+			if len(downloadedFiles) == 1 {
+				fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %s%s", downloadedFiles[0], fileSizeSuffix(downloadedFiles[0]))))
+			} else {
+				fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %d clips.", len(downloadedFiles))))
+			}
 		}
 	}
 
+	if prog.Enabled() {
+		var totalBytes int64
+		for _, f := range finalFiles {
+			if info, err := os.Stat(f); err == nil {
+				totalBytes += info.Size()
+			}
+		}
+		prog.Emit(progress.Event{
+			Event: "done",
+			Files: finalFiles,
+			Bytes: totalBytes,
+		})
+	}
+
 	return nil
+}
+
+func emitError(u *ui.UI, prog *progress.Emitter, err error) {
+	if prog.Enabled() {
+		code := "ERROR"
+		if errors.Is(err, hudl.ErrAuthRequired) {
+			code = "AUTH_REQUIRED"
+		}
+		prog.Emit(progress.Event{
+			Event:   "error",
+			Code:    code,
+			Message: err.Error(),
+		})
+		return
+	}
+	printError(u, err)
 }
 
 func fileSizeSuffix(path string) string {

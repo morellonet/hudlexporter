@@ -22,7 +22,6 @@ lookup_sha() {
 }
 
 SHA_DARWIN_ARM64=$(lookup_sha "hudlexporter_${VERSION}_darwin_arm64.tar.gz")
-SHA_DARWIN_AMD64=$(lookup_sha "hudlexporter_${VERSION}_darwin_amd64.tar.gz")
 SHA_LINUX_ARM64=$(lookup_sha "hudlexporter_${VERSION}_linux_arm64.tar.gz")
 SHA_LINUX_AMD64=$(lookup_sha "hudlexporter_${VERSION}_linux_amd64.tar.gz")
 
@@ -37,13 +36,9 @@ class Hudlexporter < Formula
   depends_on "ffmpeg"
 
   on_macos do
-    if Hardware::CPU.arm?
-      url "https://github.com/morellonet/hudlexporter/releases/download/${TAG}/hudlexporter_${VERSION}_darwin_arm64.tar.gz"
-      sha256 "${SHA_DARWIN_ARM64}"
-    else
-      url "https://github.com/morellonet/hudlexporter/releases/download/${TAG}/hudlexporter_${VERSION}_darwin_amd64.tar.gz"
-      sha256 "${SHA_DARWIN_AMD64}"
-    end
+    depends_on arch: :arm64
+    url "https://github.com/morellonet/hudlexporter/releases/download/${TAG}/hudlexporter_${VERSION}_darwin_arm64.tar.gz"
+    sha256 "${SHA_DARWIN_ARM64}"
   end
 
   on_linux do

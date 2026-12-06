@@ -58,7 +58,7 @@ jobs:
         run: govulncheck ./...
 
   cross-build:
-    name: Cross-Platform Build Check
+    name: Cross-Platform Build & Formula Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,16 +68,119 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Verify builds for macOS, Linux, and Windows
+      - name: Verify CLI builds (Apple Silicon macOS, Linux, Windows)
         env:
           CGO_ENABLED: "0"
         run: |
-          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+          for target in darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
             GOOS="${target%/*}"
             GOARCH="${target#*/}"
-            echo "Building ${GOOS}/${GOARCH}..."
+            echo "Building CLI ${GOOS}/${GOARCH}..."
             GOOS="$GOOS" GOARCH="$GOARCH" go build -o /dev/null ./cmd/hudlexporter
+          done
+
+      - name: Verify Web server builds (Linux amd64/arm64)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for goarch in amd64 arm64; do
+            echo "Building Web server linux/${goarch}..."
+            GOOS=linux GOARCH="$goarch" go build -o /dev/null ./cmd/hudlexporter-web
           done
 
       - name: Validate Homebrew formula syntax
         run: ruby -c Formula/hudlexporter.rb
+
+  docker-compose-test:
+    name: Docker Image & Hardened Compose Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose.yaml syntax
+        run: docker compose -f compose.yaml config -q
+
+      - name: Build minimal Alpine Docker image
+        run: docker build --build-arg VERSION=ci -t hudlexporter:ci .
+
+      - name: Verify hardened read-only non-root container boots and passes /healthz
+        run: |
+          DATA_DIR=$(mktemp -d)
+          sudo chown 1000:1000 "$DATA_DIR"
+          docker run -d --name hudl-ci \
+            -p 127.0.0.1:18080:8080 \
+            --user 1000:1000 \
+            --read-only \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 \
+            --shm-size=512m \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=1g,uid=1000,gid=1000,mode=1700 \
+            -v "${DATA_DIR}:/data:rw" \
+            hudlexporter:ci
+
+          cleanup() {
+            docker logs hudl-ci || true
+            docker rm -f hudl-ci >/dev/null 2>&1 || true
+            rm -rf "$DATA_DIR"
+          }
+          trap cleanup EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/healthz > /tmp/healthz.json; then
+              break
+            fi
+            sleep 1
+          done
+
+          cat /tmp/healthz.json
+          jq -e '.ok == true and .ffmpeg == true' /tmp/healthz.json
+          curl -fsS http://127.0.0.1:18080/ | grep -q "hudlexporter"
+          curl -fsS http://127.0.0.1:18080/api/session | jq -e '.auth_enabled == false and .passcode_required == false and .access_granted == true'
+
+      - name: Verify hardened container with read-only /config/users.txt authentication
+        run: |
+          DATA_DIR=$(mktemp -d)
+          CFG_DIR=$(mktemp -d)
+          printf 'ci-coach ci-secret-pass rw\ncoach@example.com google rw\n' > "${CFG_DIR}/users.txt"
+          chmod 644 "${CFG_DIR}/users.txt"
+          sudo chown 1000:1000 "$DATA_DIR"
+
+          docker run -d --name hudl-ci-auth \
+            -p 127.0.0.1:18081:8080 \
+            --user 1000:1000 \
+            --read-only \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 \
+            --shm-size=512m \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=1g,uid=1000,gid=1000,mode=1700 \
+            -e USERS_FILE=/config/users.txt \
+            -e SESSION_KEY=ci-test-session-key-0123456789abcdef \
+            -e GOOGLE_CLIENT_ID=ci-client-id \
+            -e GOOGLE_CLIENT_SECRET=ci-client-secret \
+            -v "${DATA_DIR}:/data:rw" \
+            -v "${CFG_DIR}:/config:ro" \
+            hudlexporter:ci
+
+          cleanup_auth() {
+            docker logs hudl-ci-auth || true
+            docker rm -f hudl-ci-auth >/dev/null 2>&1 || true
+            rm -rf "$DATA_DIR" "$CFG_DIR" /tmp/ci-cookies.txt
+          }
+          trap cleanup_auth EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18081/healthz >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:18081/api/session | jq -e '.auth_enabled == true and .auth_required == true and .google_enabled == true and .password_enabled == true'
+          HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18081/api/inspect -H 'Content-Type: application/json' -d '{"url":"https://app.hudl.com/watch/123"}')
+          test "$HTTP_CODE" -eq 401
+          curl -fsS -c /tmp/ci-cookies.txt -X POST http://127.0.0.1:18081/api/login \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"ci-coach","password":"ci-secret-pass"}' | jq -e '.user.name == "ci-coach"'
+          curl -fsS -b /tmp/ci-cookies.txt http://127.0.0.1:18081/api/session | jq -e '.auth_required == false and .access_granted == true and .user.name == "ci-coach"'
