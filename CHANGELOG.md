@@ -3,6 +3,23 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.1](https://github.com/morellonet/hudlexporter/compare/v0.1.0...v0.1.1) (2026-12-06)
+
+
+### Features
+
+* add colorized terminal UI with progress bars and automated Homebrew packaging ([88498ab](https://github.com/morellonet/hudlexporter/commit/88498abfc833c4e71fe182fabe573f4b51732ebc))
+* add hardened Docker web app with Google OAuth, users.txt auth, and ARM-only macOS builds ([bed9a22](https://github.com/morellonet/hudlexporter/commit/bed9a22b3a622f0f2274ec0f88f352fdde903ad3))
+* **web:** optimize HTML5 load speed, mobile portrait/landscape UX, and add GitHub link ([9aaf0bf](https://github.com/morellonet/hudlexporter/commit/9aaf0bf5e7f6135f6d03ed5434d380e8df5bc165))
+
+
+### Bug Fixes & Security Updates
+
+* **auth:** fail closed on users.txt stat errors and fix CI config dir ownership ([fd1c354](https://github.com/morellonet/hudlexporter/commit/fd1c354158ecea63abe43911f8dfbd514d78da6a))
+* **ci:** use sudo when cleaning chowned temp dirs in Docker smoke test ([70afec2](https://github.com/morellonet/hudlexporter/commit/70afec2f8f6b93f142f7e7139a235248db687d5f))
+* **release:** publish stable latest binary aliases and add quick start guide ([968a3ae](https://github.com/morellonet/hudlexporter/commit/968a3aee9602cc103f6c795ecef119936870fd38))
+* **windows:** handle existing-file overwrites and normalize ffmpeg concat paths ([3e4cdea](https://github.com/morellonet/hudlexporter/commit/3e4cdead10a6d7bba889b151c1b165ef069ec240))
+
 ## [0.1.0](https://github.com/morellonet/hudlexporter/releases/tag/v0.1.0) (2026-12-06)
 
 ### Features
