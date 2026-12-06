@@ -87,6 +87,58 @@ Open the game, video, or clip playlist in your browser, copy the web address fro
 
 > **Windows users:** Replace `./hudlexporter` with `.\hudlexporter.exe` in the commands above.
 
+### Example Walkthrough (macOS)
+
+Here is what following Steps 1–3 looks like end-to-end in Terminal, from downloading `hudlexporter` to exporting a merged `Highlights.mp4`:
+
+![hudlexporter Quick Start walkthrough on macOS](docs/quickstart-demo.gif)
+
+<details>
+<summary>View text transcript of this walkthrough</summary>
+
+```text
+coach@macbook ~/Movies % arch=$(uname -m | sed 's/x86_64/amd64/'); curl -fsSL "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-${arch}.tar.gz" | tar -xz hudlexporter && chmod +x hudlexporter
+coach@macbook ~/Movies % ./hudlexporter login
+[auth] Opening Google Chrome for Hudl sign-in...
+[auth] Please sign in to your Hudl account in the browser window.
+[auth] The window will close automatically once sign-in finishes.
+[auth] Sign-in successful! Session saved for future runs.
+
+coach@macbook ~/Movies % ./hudlexporter --list-clips "https://app.hudl.com/watch/team/104829/analyze?v=UGxheWxpc3Q5ZjNhYjEyYzQ4ZDc="
+[extract] Loading https://app.hudl.com/watch/team/104829/analyze?v=UGxheWxpc3Q5ZjNhYjEyYzQ4ZDc=
+Title: Varsity vs Eastside Highlights (5 clips found)
+
+#    FMT    DURATION   RANGE             ANGLE      TITLE
+---  ----   --------   ---------------   --------   -----
+1    HLS    00:24      0:12:08-0:12:32   Tactical   Q1 Opening Goal
+2    HLS    00:18      0:27:41-0:27:59   Tactical   Q1 Corner Save
+3    HLS    00:31      0:44:10-0:44:41   Tactical   Q2 Counter Attack
+4    HLS    00:22      1:05:19-1:05:41   Tactical   Q2 Penalty Kick
+5    HLS    00:29      1:18:04-1:18:33   Tactical   Final Minute Winner
+
+Available camera angles: Tactical, Left, Center, Right (use --angle <name> or --angle all)
+
+coach@macbook ~/Movies % ./hudlexporter --clips 1,3,5 --merge -o "Highlights.mp4" "https://app.hudl.com/watch/team/104829/analyze?v=UGxheWxpc3Q5ZjNhYjEyYzQ4ZDc="
+[extract] Loading https://app.hudl.com/watch/team/104829/analyze?v=UGxheWxpc3Q5ZjNhYjEyYzQ4ZDc=
+Title: Varsity vs Eastside Highlights (5 clips found)
+[hudl] Downloading clip 1/3 (#1: Q1 Opening Goal)
+[clip] Range: 0:12:08 -> 0:12:32 (24.0s)
+[hls] time=00:00:24  size=16.4 MiB    speed=24.8x
+[hudl] Downloading clip 2/3 (#3: Q2 Counter Attack)
+[clip] Range: 0:44:10 -> 0:44:41 (31.0s)
+[hls] time=00:00:31  size=21.2 MiB    speed=28.1x
+[hudl] Downloading clip 3/3 (#5: Final Minute Winner)
+[clip] Range: 1:18:04 -> 1:18:33 (29.0s)
+[hls] time=00:00:29  size=19.8 MiB    speed=26.4x
+[merge] Merging 3 clips into Highlights.mp4...
+Exported merged video: Highlights.mp4
+
+coach@macbook ~/Movies % ls -lh Highlights.mp4
+-rw-r--r--  1 coach  staff    57M Dec  6 10:42 Highlights.mp4
+```
+
+</details>
+
 ---
 
 ## How It Works
