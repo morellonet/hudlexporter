@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -45,5 +46,38 @@ func TestResolveOutputPath(t *testing.T) {
 	multiLiteral := ResolveOutputPath("", "mygame.mp4", "Varsity Game", clip, 5)
 	if multiLiteral != "mygame_003.mp4" {
 		t.Errorf("multiLiteral = %q, want %q", multiLiteral, "mygame_003.mp4")
+	}
+}
+
+func TestReplaceFileOverwritesExisting(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "new.part")
+	dst := filepath.Join(dir, "out.mp4")
+
+	if err := os.WriteFile(dst, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("new-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := replaceFile(src, dst); err != nil {
+		t.Fatalf("replaceFile failed: %v", err)
+	}
+
+	data, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new-content" {
+		t.Fatalf("got %q, want %q", string(data), "new-content")
+	}
+}
+
+func TestFormatConcatLine(t *testing.T) {
+	got := formatConcatLine("/tmp/Coach's Game/clip 01.mp4")
+	want := `file '/tmp/Coach'\''s Game/clip 01.mp4'`
+	if got != want {
+		t.Errorf("formatConcatLine = %q, want %q", got, want)
 	}
 }

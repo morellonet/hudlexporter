@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -135,7 +136,7 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 	printDownloadProgress(out, written, total, time.Since(start))
 	fmt.Fprintln(out)
 
-	if err := os.Rename(partPath, destPath); err != nil {
+	if err := replaceFile(partPath, destPath); err != nil {
 		return fmt.Errorf("finalize %q: %w", destPath, err)
 	}
 	return nil
@@ -270,7 +271,7 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 		return fmt.Errorf("ffmpeg failed: %w", waitErr)
 	}
 
-	if err := os.Rename(partPath, destPath); err != nil {
+	if err := replaceFile(partPath, destPath); err != nil {
 		return fmt.Errorf("finalize %q: %w", destPath, err)
 	}
 	return nil
@@ -312,8 +313,7 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 			listFile.Close()
 			return err
 		}
-		escaped := strings.ReplaceAll(abs, "'", `'\''`)
-		fmt.Fprintf(listFile, "file '%s'\n", escaped)
+		fmt.Fprintln(listFile, formatConcatLine(abs))
 	}
 	if err := listFile.Close(); err != nil {
 		return err
@@ -349,10 +349,30 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 		return fmt.Errorf("ffmpeg merge failed: %w", err)
 	}
 
-	if err := os.Rename(partPath, destPath); err != nil {
+	if err := replaceFile(partPath, destPath); err != nil {
 		return fmt.Errorf("finalize merged video %q: %w", destPath, err)
 	}
 	return nil
+}
+
+// replaceFile moves src into dst, handling Windows where os.Rename fails if dst already exists.
+func replaceFile(src, dst string) error {
+	if err := os.Rename(src, dst); err != nil {
+		if runtime.GOOS == "windows" {
+			if rmErr := os.Remove(dst); rmErr == nil {
+				return os.Rename(src, dst)
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+// formatConcatLine formats an absolute file path for ffmpeg's concat demuxer across Unix and Windows.
+func formatConcatLine(absPath string) string {
+	slashed := filepath.ToSlash(absPath)
+	escaped := strings.ReplaceAll(slashed, "'", `'\''`)
+	return fmt.Sprintf("file '%s'", escaped)
 }
 
 type hlsVariant struct {
