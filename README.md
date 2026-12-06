@@ -24,7 +24,7 @@ Follow these 3 steps to download any Hudl game or clip playlist. All download co
 **Recommended — Homebrew** (installs both `hudlexporter` and `ffmpeg` automatically; if you don't have Homebrew yet, install it from [brew.sh](https://brew.sh)):
 
 ```bash
-brew tap morellonet/hudlexporter https://github.com/morellonet/hudlexporter && brew install hudlexporter
+brew tap morellonet/hudlexporter https://github.com/morellonet/hudlexporter && (brew trust morellonet/hudlexporter 2>/dev/null || true) && brew install hudlexporter
 ```
 
 To update to the newest version anytime:
@@ -187,6 +187,7 @@ This repository includes an automatically maintained Homebrew formula ([`Formula
 ```bash
 # Install
 brew tap morellonet/hudlexporter https://github.com/morellonet/hudlexporter
+brew trust morellonet/hudlexporter   # required on Homebrew 5+
 brew install hudlexporter
 
 # Keep up to date whenever new releases or security patches ship
