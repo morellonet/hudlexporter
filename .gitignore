@@ -1,0 +1,18 @@
+# Build outputs
+/bin/
+/dist/
+/hudlexporter
+/hudlexporter.exe
+
+# Video downloads / test artifacts
+*.mp4
+*.mkv
+*.ts
+*.part
+debug-extract.json
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

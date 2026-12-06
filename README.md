@@ -1,0 +1,178 @@
+# hudlexporter
+
+[![CI](https://github.com/morellonet/hudlexporter/actions/workflows/ci.yml/badge.svg)](https://github.com/morellonet/hudlexporter/actions/workflows/ci.yml)
+[![Daily Security Maintenance](https://github.com/morellonet/hudlexporter/actions/workflows/security-maintenance.yml/badge.svg)](https://github.com/morellonet/hudlexporter/actions/workflows/security-maintenance.yml)
+[![Release](https://github.com/morellonet/hudlexporter/actions/workflows/release.yml/badge.svg)](https://github.com/morellonet/hudlexporter/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+A single-binary, cross-platform Go CLI with `yt-dlp`-style ergonomics for exporting full games, multi-angle recordings, and time-sliced playlist clips from Hudl.
+
+---
+
+## How It Works
+
+Hudl is a single-page application authenticated via Auth0 (`identity.hudl.com`) that delivers footage as HLS (`.m3u8`) master manifests (or direct `.mp4` streams). On Hudl's Analyze/Watch player (`app.hudl.com/watch/...`), user-created playlist clips are **time-range slices** (`startTimeMs`–`endTimeMs`) mapped onto full-game streams across one or more camera angles (`Tactical`, `Left`, `Center`, `Right`).
+
+`hudlexporter` drives a persistent Chromium profile over the Chrome DevTools Protocol (CDP), intercepts Hudl's GraphQL and media requests in-flight, and delegates fast, lossless segment extraction and reassembly to `ffmpeg`.
+
+```mermaid
+flowchart TD
+    URL["1. User pastes Hudl URL<br/>(hudl.com/video, /library, app.hudl.com/watch)"] --> Auth{"2. Persistent Chromium<br/>Profile Authenticated?"}
+
+    Auth -->|No / Expired| Login["Interactive Browser Login<br/>(identity.hudl.com / Auth0 / SSO / MFA)<br/>Session saved in OS AppData (0700)"]
+    Login --> Load
+    Auth -->|Yes| Load["3. Headless CDP Page Load<br/>(Chrome / Brave / Edge / Arc / Chromium)"]
+
+    Load --> Intercept["4. CDP Network Interception<br/>NetworkRequestWillBeSent &<br/>NetworkResponseReceived"]
+
+    Intercept --> GQL["Hudl GraphQL Payloads<br/>(playlistsByIds / videosByIds)<br/>• Clip titles & order<br/>• startTimeMs / endTimeMs<br/>• Camera angles (streams[])"]
+    Intercept --> Media["Direct Media Fallback<br/>• HLS master (.m3u8) deduped<br/>• Direct .mp4 + DOM sources"]
+    Intercept --> Cookies["Session Headers & Cookies<br/>(Referer, Origin, UA, Cookie)"]
+
+    GQL --> Resolve["5. Clip & Angle Resolver<br/>• Apply --clips (1,3-5)<br/>• Apply --angle (Tactical/Left/all)<br/>• Strip fragments & pick stream"]
+    Media --> Resolve
+    Cookies --> Resolve
+
+    Resolve -->|HLS / Time-sliced Clip| FFmpeg["6a. FFmpeg Segment Extraction<br/>-ss start -i master.m3u8 -t duration<br/>-c copy -bsf:a aac_adtstoasc<br/>-avoid_negative_ts make_zero -movflags +faststart"]
+    Resolve -->|Full Progressive MP4| Direct["6b. Streaming HTTP Download<br/>Atomic .part write + ETA"]
+
+    FFmpeg --> MergeCheck{"--merge?"}
+    Direct --> MergeCheck
+    MergeCheck -->|Yes| Concat["7. Lossless Concat Reassembly<br/>ffmpeg -f concat -safe 0 -c copy<br/>-movflags +faststart"]
+    MergeCheck -->|No| Out["Final MP4 File(s)"]
+    Concat --> Out
+```
+
+### Why Clip Extraction Is Fast
+
+For playlist clips, `hudlexporter` places `-ss <startTime>` **before** `-i <master.m3u8>` in `ffmpeg`. `ffmpeg` parses the HLS segment durations and downloads **only the `.ts`/`.m4s` segments covering that clip's window** (typically a few seconds of wall-clock time and tens of megabytes) rather than downloading a multi-gigabyte full-game stream. Stream copy (`-c copy`) remuxes losslessly without re-encoding, snapping cleanly to the nearest HLS keyframe boundary.
+
+---
+
+## Installation
+
+### Prebuilt Binaries (Recommended)
+
+Download the latest archive for your OS and architecture from [**GitHub Releases**](https://github.com/morellonet/hudlexporter/releases/latest):
+
+| Platform | Architecture | Archive |
+|---|---|---|
+| macOS | Apple Silicon (`arm64`) | `hudlexporter_*_darwin_arm64.tar.gz` |
+| macOS | Intel (`amd64`) | `hudlexporter_*_darwin_amd64.tar.gz` |
+| Linux | x86_64 (`amd64`) | `hudlexporter_*_linux_amd64.tar.gz` |
+| Linux | ARM64 (`arm64`) | `hudlexporter_*_linux_arm64.tar.gz` |
+| Windows | x86_64 (`amd64`) | `hudlexporter_*_windows_amd64.zip` |
+| Windows | ARM64 (`arm64`) | `hudlexporter_*_windows_arm64.zip` |
+
+Every release includes `checksums.txt` (SHA-256) and GitHub Artifact Build Provenance Attestations.
+
+### From Source (Go 1.27+)
+
+```bash
+go install github.com/morellonet/hudlexporter/cmd/hudlexporter@latest
+```
+
+### Prerequisites
+
+1. **`ffmpeg`** (required for HLS `.m3u8` remuxing, clip slicing, and `--merge`):
+   - **macOS:** `brew install ffmpeg`
+   - **Windows:** `winget install Gyan.FFmpeg`
+   - **Linux:** `sudo apt install ffmpeg` (or distro equivalent)
+2. **Chromium-based browser:** Auto-detects Google Chrome, Brave, Microsoft Edge, Arc, Chromium, or Vivaldi. If none is installed, `hudlexporter` automatically downloads a standalone Chromium binary on first use.
+
+---
+
+## Usage
+
+### 1. One-Time Sign-In
+
+```bash
+hudlexporter login
+```
+
+Opens a visible browser window to Hudl's login page (`identity.hudl.com`). Email/password, SSO, and MFA work natively; credentials never pass through the CLI. Once Hudl redirects into the authenticated app, the window closes and the profile is persisted locally with `0700` permissions:
+
+- **macOS:** `~/Library/Application Support/hudlexporter/`
+- **Windows:** `%AppData%\hudlexporter\`
+- **Linux:** `~/.config/hudlexporter/` (or `$XDG_CONFIG_HOME/hudlexporter/`)
+
+> If you skip `login` (or your session expires), running `hudlexporter <url>` automatically prompts interactive sign-in and resumes extraction once authenticated.
+
+### 2. Inspect and Export
+
+```bash
+# Check saved session, detected browser, and ffmpeg path
+hudlexporter status
+hudlexporter status --verify
+
+# List clips, durations, time ranges, and camera angles without downloading
+hudlexporter --list-clips "https://app.hudl.com/watch/team/.../analyze?v=..."
+
+# Export a full video or all clips from a playlist
+hudlexporter "https://www.hudl.com/video/..."
+
+# Export specific clips (1-based indices and ranges)
+hudlexporter --clips 1,3-5 -P ~/Movies/Hudl "https://app.hudl.com/watch/..."
+
+# Export a specific camera angle (or "all" angles)
+hudlexporter --clips 1 --angle Left -o "Goal_Left.mp4" "https://app.hudl.com/watch/..."
+
+# Export selected clips and losslessly merge into a single MP4
+hudlexporter --clips 1,3-5 --merge -o "Highlights.mp4" "https://app.hudl.com/watch/..."
+
+# Clear saved Hudl session
+hudlexporter logout
+```
+
+### CLI Reference
+
+Flags can be placed **before or after** the URL.
+
+| Flag | Description |
+|---|---|
+| `-o, --output TEMPLATE` | Output filename or template (`%(title)s`, `%(clip_title)s`, `%(clip_number)03d`, `%(angle)s`, `%(id)s`, `%(ext)s`) |
+| `-P, --paths DIR` | Output directory (default: current directory) |
+| `--list-clips` | Print discovered clips, durations, ranges, and camera angles without downloading |
+| `--clips SPEC` | 1-based clip selector: `"1"`, `"1,3-5"`, `"2-"`, `"-4"`, `"all"` |
+| `--angle NAME` | Camera angle name (case-insensitive, e.g., `Tactical`, `Left`, `Center`, `Right`) or `all` |
+| `--merge` | Losslessly concatenate multiple selected clips into a single MP4 |
+| `--keep-parts` | Retain individual clip files alongside the merged MP4 |
+| `-q, --quality LEVEL` | HLS variant selector: `best` (default), `1080p`, `720p`, `480p`, `worst` |
+| `--force`, `--overwrite` | Overwrite existing output files |
+| `--browser PATH` | Override Chromium-based browser binary path (or set `HUDLEXPORTER_BROWSER`) |
+| `--show-browser` | Run extraction in a visible browser window |
+| `--timeout SECS` | Page/network extraction timeout in seconds (default: `25`) |
+| `--debug-dump` | Write redacted `debug-extract.json` for inspecting Hudl API payloads |
+| `-v, --verbose` | Print detailed extraction and download diagnostics |
+
+---
+
+## Automated Security Maintenance & Releases
+
+This repository maintains itself via GitHub Actions:
+
+```mermaid
+flowchart LR
+    Daily["Daily Cron (06:00 UTC)<br/>+ Dependabot"] --> Scan["govulncheck ./...<br/>+ Go Toolchain Check"]
+    Scan -->|Vulnerability / Go Patch| Fix["Update go.mod/go.sum<br/>+ vet + test -race + 6-arch build"]
+    Fix --> PR["Open fix(deps) PR<br/>(or Issue if unpatchable)"]
+    PR -->|Human Merge| RP["Release Please<br/>SemVer Bump + CHANGELOG.md"]
+    RP --> Rel["Build 6 OS/Arch Archives<br/>+ SHA-256 + Attestations<br/>-> GitHub Release"]
+```
+
+- **CI ([ci.yml](.github/workflows/ci.yml)):** Runs `go vet`, `go test -race`, `govulncheck`, and 6-target cross-builds on Linux, macOS, and Windows for every PR and push to `main`.
+- **Daily Security Maintenance ([security-maintenance.yml](.github/workflows/security-maintenance.yml)):** Runs `govulncheck` and checks `go.dev/dl` daily. When a reachable vulnerability or Go security patch is detected, it upgrades dependencies/toolchain, verifies tests and cross-builds, and opens a `fix(deps)` PR (or opens a `security` issue if no upstream patch exists yet).
+- **Versioning & Releases ([release.yml](.github/workflows/release.yml)):** Uses [Release Please](https://github.com/googleapis/release-please) with Conventional Commits to update [`CHANGELOG.md`](CHANGELOG.md), bump SemVer, tag releases, and publish signed/attested binaries for macOS, Linux, and Windows.
+
+---
+
+## Development
+
+```bash
+make test         # Run unit tests
+make vet          # Run go vet
+make build        # Build ./bin/hudlexporter
+make release-all  # Cross-compile macOS, Linux, and Windows binaries into ./dist/
+```
+
+> **Note:** `hudlexporter` only accesses non-DRM streams that your signed-in Hudl account is authorized to view. Users are responsible for complying with Hudl's Terms of Service and applicable team/league policies.
