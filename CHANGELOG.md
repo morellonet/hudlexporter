@@ -3,6 +3,14 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.1](https://github.com/morellonet/hudlexporter/compare/v0.1.0...v0.1.1) (2026-12-06)
+
+
+### Bug Fixes & Security Updates
+
+* **release:** publish stable latest binary aliases and add quick start guide ([968a3ae](https://github.com/morellonet/hudlexporter/commit/968a3aee9602cc103f6c795ecef119936870fd38))
+* **windows:** handle existing-file overwrites and normalize ffmpeg concat paths ([3e4cdea](https://github.com/morellonet/hudlexporter/commit/3e4cdead10a6d7bba889b151c1b165ef069ec240))
+
 ## [0.1.0](https://github.com/morellonet/hudlexporter/releases/tag/v0.1.0) (2026-12-06)
 
 ### Features

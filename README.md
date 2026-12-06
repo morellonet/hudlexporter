@@ -7,7 +7,7 @@
 
 A single-binary, cross-platform Go CLI with `yt-dlp`-style ergonomics for exporting full games, multi-angle recordings, and time-sliced playlist clips from Hudl.
 
-Latest release: [**v0.1.0**](https://github.com/morellonet/hudlexporter/releases/tag/v0.1.0) <!-- x-release-please-version -->
+Latest release: [**v0.1.1**](https://github.com/morellonet/hudlexporter/releases/tag/v0.1.0) <!-- x-release-please-version -->
 
 ---
 
