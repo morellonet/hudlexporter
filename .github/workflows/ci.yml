@@ -122,7 +122,7 @@ jobs:
           cleanup() {
             docker logs hudl-ci || true
             docker rm -f hudl-ci >/dev/null 2>&1 || true
-            rm -rf "$DATA_DIR"
+            sudo rm -rf "$DATA_DIR"
           }
           trap cleanup EXIT
 
@@ -166,7 +166,7 @@ jobs:
           cleanup_auth() {
             docker logs hudl-ci-auth || true
             docker rm -f hudl-ci-auth >/dev/null 2>&1 || true
-            rm -rf "$DATA_DIR" "$CFG_DIR" /tmp/ci-cookies.txt
+            sudo rm -rf "$DATA_DIR" "$CFG_DIR" /tmp/ci-cookies.txt
           }
           trap cleanup_auth EXIT
 
