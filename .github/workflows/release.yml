@@ -143,3 +143,20 @@ jobs:
             gh release create "$TAG" --title "hudlexporter ${TAG}" --generate-notes
           fi
           gh release upload "$TAG" dist/hudlexporter*.tar.gz dist/hudlexporter*.zip dist/checksums.txt --clobber
+
+      - name: Update Homebrew formula on main
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cp dist/checksums.txt /tmp/release-checksums.txt
+          git fetch origin main --depth=1
+          git checkout -B main FETCH_HEAD
+          bash scripts/update-homebrew-formula.sh "${VERSION}" /tmp/release-checksums.txt
+          if ! git diff --quiet Formula/hudlexporter.rb; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Formula/hudlexporter.rb
+            git commit -m "chore(homebrew): update formula to ${TAG} [skip ci]"
+            git push origin main
+          fi

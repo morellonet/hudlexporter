@@ -78,3 +78,6 @@ jobs:
             echo "Building ${GOOS}/${GOARCH}..."
             GOOS="$GOOS" GOARCH="$GOARCH" go build -o /dev/null ./cmd/hudlexporter
           done
+
+      - name: Validate Homebrew formula syntax
+        run: ruby -c Formula/hudlexporter.rb

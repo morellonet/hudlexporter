@@ -21,13 +21,19 @@ Follow these 3 steps to download any Hudl game or clip playlist. All download co
 
 #### Mac (open **Terminal**)
 
-First, make sure `ffmpeg` is installed (one-time; if `brew` isn't installed yet, get it at [brew.sh](https://brew.sh)):
+**Recommended — Homebrew** (installs both `hudlexporter` and `ffmpeg` automatically; if you don't have Homebrew yet, install it from [brew.sh](https://brew.sh)):
 
 ```bash
-brew install ffmpeg
+brew tap morellonet/hudlexporter https://github.com/morellonet/hudlexporter && brew install hudlexporter
 ```
 
-Download the latest `hudlexporter` (works on both Apple Silicon and Intel Macs):
+To update to the newest version anytime:
+
+```bash
+brew update && brew upgrade hudlexporter
+```
+
+*(Without Homebrew, download the latest binary directly after installing `ffmpeg`:)*
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/'); curl -fsSL "https://github.com/morellonet/hudlexporter/releases/latest/download/hudlexporter-darwin-${arch}.tar.gz" | tar -xz hudlexporter && chmod +x hudlexporter
@@ -174,7 +180,20 @@ For playlist clips, `hudlexporter` places `-ss <startTime>` **before** `-i <mast
 
 ## Installation
 
-### Prebuilt Binaries (Recommended)
+### Homebrew (macOS & Linux — Recommended on Mac)
+
+This repository includes an automatically maintained Homebrew formula ([`Formula/hudlexporter.rb`](Formula/hudlexporter.rb)) that installs both `hudlexporter` and its `ffmpeg` dependency:
+
+```bash
+# Install
+brew tap morellonet/hudlexporter https://github.com/morellonet/hudlexporter
+brew install hudlexporter
+
+# Keep up to date whenever new releases or security patches ship
+brew update && brew upgrade hudlexporter
+```
+
+### Prebuilt Binaries (All Platforms)
 
 Download the latest archive for your OS and architecture from [**GitHub Releases**](https://github.com/morellonet/hudlexporter/releases/latest):
 
@@ -264,6 +283,7 @@ Flags can be placed **before or after** the URL.
 | `--force`, `--overwrite` | Overwrite existing output files |
 | `--browser PATH` | Override Chromium-based browser binary path (or set `HUDLEXPORTER_BROWSER`) |
 | `--show-browser` | Run extraction in a visible browser window |
+| `--no-color` | Disable colored output (also automatically disabled when piped or when `NO_COLOR=1`) |
 | `--timeout SECS` | Page/network extraction timeout in seconds (default: `25`) |
 | `--debug-dump` | Write redacted `debug-extract.json` for inspecting Hudl API payloads |
 | `-v, --verbose` | Print detailed extraction and download diagnostics |
@@ -281,11 +301,12 @@ flowchart LR
     Fix --> PR["Open fix(deps) PR<br/>(or Issue if unpatchable)"]
     PR -->|Human Merge| RP["Release Please<br/>SemVer Bump + CHANGELOG.md"]
     RP --> Rel["Build 6 OS/Arch Archives<br/>+ SHA-256 + Attestations<br/>-> GitHub Release"]
+    Rel --> Brew["Auto-update Formula/hudlexporter.rb<br/>(brew update && brew upgrade)"]
 ```
 
-- **CI ([ci.yml](.github/workflows/ci.yml)):** Runs `go vet`, `go test -race`, `govulncheck`, and 6-target cross-builds on Linux, macOS, and Windows for every PR and push to `main`.
+- **CI ([ci.yml](.github/workflows/ci.yml)):** Runs `go vet`, `go test -race`, `govulncheck`, 6-target cross-builds on Linux, macOS, and Windows, and Homebrew formula syntax validation (`ruby -c`) for every PR and push to `main`.
 - **Daily Security Maintenance ([security-maintenance.yml](.github/workflows/security-maintenance.yml)):** Runs `govulncheck` and checks `go.dev/dl` daily. When a reachable vulnerability or Go security patch is detected, it upgrades dependencies/toolchain, verifies tests and cross-builds, and opens a `fix(deps)` PR (or opens a `security` issue if no upstream patch exists yet).
-- **Versioning & Releases ([release.yml](.github/workflows/release.yml)):** Uses [Release Please](https://github.com/googleapis/release-please) with Conventional Commits to update [`CHANGELOG.md`](CHANGELOG.md), bump SemVer, tag releases, and publish signed/attested binaries for macOS, Linux, and Windows.
+- **Versioning, Releases & Homebrew ([release.yml](.github/workflows/release.yml)):** Uses [Release Please](https://github.com/googleapis/release-please) with Conventional Commits to update [`CHANGELOG.md`](CHANGELOG.md), bump SemVer, tag releases, publish signed/attested binaries for macOS, Linux, and Windows, and automatically update [`Formula/hudlexporter.rb`](Formula/hudlexporter.rb) with the new version and SHA-256 checksums so `brew update && brew upgrade hudlexporter` always delivers the latest release.
 
 ---
 

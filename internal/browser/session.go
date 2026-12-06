@@ -15,6 +15,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 
 	"github.com/morellonet/hudlexporter/internal/config"
+	"github.com/morellonet/hudlexporter/internal/ui"
 )
 
 const (
@@ -28,6 +29,7 @@ type LaunchOptions struct {
 	BrowserPath string
 	Verbose     bool
 	LogWriter   io.Writer
+	UI          *ui.UI
 }
 
 // Session wraps a running Chromium instance backed by hudlexporter's persistent profile.
@@ -207,10 +209,14 @@ func InteractiveLogin(ctx context.Context, startURL string, opts LaunchOptions, 
 	if out == nil {
 		out = os.Stderr
 	}
+	u := opts.UI
+	if u == nil {
+		u = ui.New(os.Stdout, out, false)
+	}
 
-	fmt.Fprintf(out, "[auth] Opening %s for Hudl sign-in...\n", sess.BrowserInfo.Name)
-	fmt.Fprintf(out, "[auth] Please sign in to your Hudl account in the browser window.\n")
-	fmt.Fprintf(out, "[auth] The window will close automatically once sign-in finishes.\n")
+	fmt.Fprintf(out, "%s Opening %s for Hudl sign-in...\n", u.TagAuth(), u.Bold(sess.BrowserInfo.Name))
+	fmt.Fprintf(out, "%s Sign in to your Hudl account in the browser window.\n", u.TagAuth())
+	fmt.Fprintf(out, "%s %s\n", u.TagAuth(), u.Dim("The window will close automatically once sign-in finishes."))
 
 	page, err := sess.Browser.Page(proto.TargetCreateTarget{URL: startURL})
 	if err != nil {
@@ -240,7 +246,7 @@ func InteractiveLogin(ctx context.Context, startURL string, opts LaunchOptions, 
 		return nil, err
 	}
 
-	fmt.Fprintf(out, "[auth] Sign-in successful! Session saved for future runs.\n")
+	fmt.Fprintf(out, "%s %s\n", u.TagAuth(), u.GreenB("✓ Sign-in successful! Session saved for future runs."))
 	return meta, nil
 }
 

@@ -20,6 +20,7 @@ import (
 
 	"github.com/morellonet/hudlexporter/internal/browser"
 	"github.com/morellonet/hudlexporter/internal/config"
+	"github.com/morellonet/hudlexporter/internal/ui"
 )
 
 // ExtractOptions configures how Hudl pages and clips are extracted.
@@ -31,6 +32,7 @@ type ExtractOptions struct {
 	DebugDump   bool
 	Timeout     time.Duration
 	LogWriter   io.Writer
+	UI          *ui.UI
 }
 
 type interceptedMedia struct {
@@ -61,6 +63,9 @@ func Extract(ctx context.Context, parsed *ParsedURL, opts ExtractOptions) (*Extr
 	if opts.LogWriter == nil {
 		opts.LogWriter = os.Stderr
 	}
+	if opts.UI == nil {
+		opts.UI = ui.New(os.Stdout, opts.LogWriter, false)
+	}
 
 	res, needsLogin, err := extractOnce(ctx, parsed, opts, !opts.ShowBrowser)
 	if err != nil {
@@ -72,16 +77,17 @@ func Extract(ctx context.Context, parsed *ParsedURL, opts ExtractOptions) (*Extr
 
 	// Seamless interactive login fallback: open visible browser directly to the target URL
 	// so Hudl redirects through identity.hudl.com and lands right back on the video/library page.
-	fmt.Fprintf(opts.LogWriter, "[auth] Hudl sign-in required for this page.\n")
+	fmt.Fprintf(opts.LogWriter, "%s Hudl sign-in required for this page.\n", opts.UI.TagAuth())
 	if _, err := browser.InteractiveLogin(ctx, parsed.Normalized, browser.LaunchOptions{
 		BrowserPath: opts.BrowserPath,
 		Verbose:     opts.Verbose,
 		LogWriter:   opts.LogWriter,
+		UI:          opts.UI,
 	}, 5*time.Minute); err != nil {
 		return nil, err
 	}
 
-	fmt.Fprintf(opts.LogWriter, "[extract] Resuming extraction with saved session...\n")
+	fmt.Fprintf(opts.LogWriter, "%s Resuming extraction with saved session...\n", opts.UI.TagExtract())
 	res, needsLogin, err = extractOnce(ctx, parsed, opts, !opts.ShowBrowser)
 	if err != nil {
 		return nil, err
@@ -198,7 +204,18 @@ func extractOnce(ctx context.Context, parsed *ParsedURL, opts ExtractOptions, he
 		// Closing session/page terminates EachEvent cleanly.
 	}()
 
-	fmt.Fprintf(opts.LogWriter, "[extract] Loading %s\n", parsed.Normalized)
+	var spin *ui.Spinner
+	if opts.Verbose {
+		fmt.Fprintf(opts.LogWriter, "%s Loading %s\n", opts.UI.TagExtract(), parsed.Normalized)
+	} else {
+		spin = opts.UI.StartSpinner(fmt.Sprintf("%s Loading %s", opts.UI.TagExtract(), opts.UI.Dim(parsed.Normalized)))
+	}
+	defer func() {
+		if spin != nil {
+			spin.Stop("")
+		}
+	}()
+
 	if err := page.Navigate(parsed.Normalized); err != nil {
 		return nil, false, fmt.Errorf("navigate to %s: %w", parsed.Normalized, err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/morellonet/hudlexporter/internal/config"
 	"github.com/morellonet/hudlexporter/internal/downloader"
 	"github.com/morellonet/hudlexporter/internal/hudl"
+	"github.com/morellonet/hudlexporter/internal/ui"
 )
 
 // Version is set at build time via -ldflags.
@@ -32,6 +33,7 @@ type Options struct {
 	Overwrite   bool
 	BrowserPath string
 	ShowBrowser bool
+	NoColor     bool
 	Verbose     bool
 	DebugDump   bool
 	Verify      bool
@@ -50,8 +52,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	opts, positional, err := ParseArgs(args)
+	u := ui.New(stdout, stderr, opts.NoColor)
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n\nRun 'hudlexporter --help' for usage.\n", err)
+		printError(u, err)
+		fmt.Fprintf(stderr, "  %s\n", u.Dim("Run 'hudlexporter --help' for usage."))
 		return 2
 	}
 
@@ -78,26 +82,26 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "hudlexporter %s\n", Version)
 		return 0
 	case "login":
-		if err := runLogin(ctx, opts, stderr); err != nil {
-			fmt.Fprintf(stderr, "Error: %v\n", err)
+		if err := runLogin(ctx, opts, u); err != nil {
+			printError(u, err)
 			return 1
 		}
 		return 0
 	case "logout":
-		if err := runLogout(stdout); err != nil {
-			fmt.Fprintf(stderr, "Error: %v\n", err)
+		if err := runLogout(u); err != nil {
+			printError(u, err)
 			return 1
 		}
 		return 0
 	case "status":
-		if err := runStatus(ctx, opts, stdout, stderr); err != nil {
-			fmt.Fprintf(stderr, "Error: %v\n", err)
+		if err := runStatus(ctx, opts, u); err != nil {
+			printError(u, err)
 			return 1
 		}
 		return 0
 	default:
-		if err := runExport(ctx, positional, opts, stdout, stderr); err != nil {
-			fmt.Fprintf(stderr, "Error: %v\n", err)
+		if err := runExport(ctx, positional, opts, u); err != nil {
+			printError(u, err)
 			return 1
 		}
 		return 0
@@ -164,6 +168,7 @@ func ParseArgs(args []string) (Options, []string, error) {
 	fs.BoolVar(&opts.Overwrite, "overwrite", false, "")
 	fs.StringVar(&opts.BrowserPath, "browser", "", "")
 	fs.BoolVar(&opts.ShowBrowser, "show-browser", false, "")
+	fs.BoolVar(&opts.NoColor, "no-color", false, "")
 	fs.BoolVar(&opts.Verbose, "v", false, "")
 	fs.BoolVar(&opts.Verbose, "verbose", false, "")
 	fs.BoolVar(&opts.DebugDump, "debug-dump", false, "")
@@ -182,24 +187,25 @@ func ParseArgs(args []string) (Options, []string, error) {
 	return opts, posArgs, nil
 }
 
-func runLogin(ctx context.Context, opts Options, stderr io.Writer) error {
+func runLogin(ctx context.Context, opts Options, u *ui.UI) error {
 	_, err := browser.InteractiveLogin(ctx, browser.HudlLoginURL, browser.LaunchOptions{
 		BrowserPath: opts.BrowserPath,
 		Verbose:     opts.Verbose,
-		LogWriter:   stderr,
+		LogWriter:   u.Err,
+		UI:          u,
 	}, 5*time.Minute)
 	return err
 }
 
-func runLogout(stdout io.Writer) error {
+func runLogout(u *ui.UI) error {
 	if err := config.ClearSession(); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "Cleared saved Hudl session.")
+	fmt.Fprintln(u.Out, u.GreenB("✓ Cleared saved Hudl session."))
 	return nil
 }
 
-func runStatus(ctx context.Context, opts Options, stdout, stderr io.Writer) error {
+func runStatus(ctx context.Context, opts Options, u *ui.UI) error {
 	cfgDir, _ := config.Dir()
 	profileDir, _ := config.ProfileDir()
 	meta, err := config.LoadSessionMeta()
@@ -207,57 +213,59 @@ func runStatus(ctx context.Context, opts Options, stdout, stderr io.Writer) erro
 		return err
 	}
 
-	fmt.Fprintf(stdout, "hudlexporter %s\n", Version)
-	fmt.Fprintf(stdout, "Config dir:  %s\n", cfgDir)
+	fmt.Fprintf(u.Out, "%s %s\n", u.Bold("hudlexporter"), u.Dim(Version))
+	fmt.Fprintf(u.Out, "%s  %s\n", u.Dim("Config dir:"), cfgDir)
 
 	if meta == nil {
 		if _, statErr := os.Stat(profileDir); statErr == nil {
-			fmt.Fprintln(stdout, "Session:     Profile directory exists (no metadata); run 'hudlexporter login' if needed")
+			fmt.Fprintf(u.Out, "%s     %s\n", u.Dim("Session:"), u.Yellow("Profile exists (run 'hudlexporter login' if needed)"))
 		} else {
-			fmt.Fprintln(stdout, "Session:     Not signed in (run 'hudlexporter login')")
+			fmt.Fprintf(u.Out, "%s     %s\n", u.Dim("Session:"), u.Yellow("Not signed in (run 'hudlexporter login')"))
 		}
 	} else {
-		fmt.Fprintf(stdout, "Session:     Saved (signed in %s)\n", meta.LoggedInAt.Local().Format(time.RFC1123))
+		fmt.Fprintf(u.Out, "%s     %s %s\n", u.Dim("Session:"), u.Green("Saved"), u.Dim("(signed in "+meta.LoggedInAt.Local().Format(time.RFC1123)+")"))
 		if !meta.LastUsedAt.IsZero() {
-			fmt.Fprintf(stdout, "Last used:   %s\n", meta.LastUsedAt.Local().Format(time.RFC1123))
+			fmt.Fprintf(u.Out, "%s   %s\n", u.Dim("Last used:"), meta.LastUsedAt.Local().Format(time.RFC1123))
 		}
 	}
 
 	if bInfo, bErr := browser.DetectBrowser(opts.BrowserPath); bErr != nil {
-		fmt.Fprintf(stdout, "Browser:     Error (%v)\n", bErr)
+		fmt.Fprintf(u.Out, "%s     %s\n", u.Dim("Browser:"), u.RedB(fmt.Sprintf("Error (%v)", bErr)))
 	} else if bInfo.Managed {
-		fmt.Fprintf(stdout, "Browser:     %s\n", bInfo.Name)
+		fmt.Fprintf(u.Out, "%s     %s\n", u.Dim("Browser:"), u.Cyan(bInfo.Name))
 	} else {
-		fmt.Fprintf(stdout, "Browser:     %s (%s)\n", bInfo.Name, bInfo.Path)
+		fmt.Fprintf(u.Out, "%s     %s %s\n", u.Dim("Browser:"), u.Green(bInfo.Name), u.Dim("("+bInfo.Path+")"))
 	}
 
 	if ffmpegPath, fErr := browser.DetectFFmpeg(); fErr != nil {
-		fmt.Fprintf(stdout, "FFmpeg:      Not found (%v)\n", fErr)
+		fmt.Fprintf(u.Out, "%s      %s\n", u.Dim("FFmpeg:"), u.RedB("Not found")+" "+u.Dim("("+fErr.Error()+")"))
 	} else {
-		fmt.Fprintf(stdout, "FFmpeg:      %s\n", ffmpegPath)
+		fmt.Fprintf(u.Out, "%s      %s\n", u.Dim("FFmpeg:"), u.Green(ffmpegPath))
 	}
 
 	if opts.Verify {
-		fmt.Fprintln(stderr, "[auth] Verifying live Hudl session...")
+		spin := u.StartSpinner(fmt.Sprintf("%s Verifying live Hudl session...", u.TagAuth()))
 		ok, finalURL, vErr := browser.VerifySession(ctx, browser.LaunchOptions{
 			BrowserPath: opts.BrowserPath,
 			Verbose:     opts.Verbose,
-			LogWriter:   stderr,
+			LogWriter:   u.Err,
+			UI:          u,
 		})
+		spin.Stop("")
 		if vErr != nil {
 			return fmt.Errorf("verify session: %w", vErr)
 		}
 		if ok {
-			fmt.Fprintf(stdout, "Live check:  Authenticated (%s)\n", finalURL)
+			fmt.Fprintf(u.Out, "%s  %s %s\n", u.Dim("Live check:"), u.GreenB("✓ Authenticated"), u.Dim("("+finalURL+")"))
 		} else {
-			fmt.Fprintf(stdout, "Live check:  Expired or not signed in (redirected to %s) — run 'hudlexporter login'\n", finalURL)
+			fmt.Fprintf(u.Out, "%s  %s %s\n", u.Dim("Live check:"), u.Yellow("Expired or not signed in"), u.Dim("— run 'hudlexporter login'"))
 		}
 	}
 
 	return nil
 }
 
-func runExport(ctx context.Context, urls []string, opts Options, stdout, stderr io.Writer) error {
+func runExport(ctx context.Context, urls []string, opts Options, u *ui.UI) error {
 	for _, rawURL := range urls {
 		parsed, err := hudl.ParseURL(rawURL)
 		if err != nil {
@@ -271,16 +279,21 @@ func runExport(ctx context.Context, urls []string, opts Options, stdout, stderr 
 			Verbose:     opts.Verbose,
 			DebugDump:   opts.DebugDump,
 			Timeout:     time.Duration(opts.TimeoutSec) * time.Second,
-			LogWriter:   stderr,
+			LogWriter:   u.Err,
+			UI:          u,
 		})
 		if err != nil {
 			return err
 		}
 
-		fmt.Fprintf(stdout, "Title: %s (%d clip%s found)\n", result.Title, len(result.Clips), plural(len(result.Clips)))
+		fmt.Fprintf(u.Out, "\n%s %s %s\n",
+			u.Bold("Title:"),
+			u.Bold(result.Title),
+			u.Dim(fmt.Sprintf("(%d clip%s found)", len(result.Clips), plural(len(result.Clips)))),
+		)
 
 		if opts.ListClips {
-			printClipTable(stdout, result.Clips)
+			printClipTable(u, result.Clips)
 			continue
 		}
 
@@ -302,7 +315,8 @@ func runExport(ctx context.Context, urls []string, opts Options, stdout, stderr 
 			Merge:     opts.Merge,
 			KeepParts: opts.KeepParts,
 			Verbose:   opts.Verbose,
-			LogWriter: stderr,
+			LogWriter: u.Err,
+			UI:        u,
 		}
 
 		var downloadedFiles []string
@@ -317,10 +331,19 @@ func runExport(ctx context.Context, urls []string, opts Options, stdout, stderr 
 			defer os.RemoveAll(tempMergeDir)
 		}
 
+		fmt.Fprintln(u.Err)
 		for i, clip := range selected {
-			if len(selected) > 1 {
-				fmt.Fprintf(stderr, "[hudl] Downloading clip %d/%d (#%d: %s)\n", i+1, len(selected), clip.Index, clip.Title)
+			timing := ""
+			if clip.IsTimeSliced() {
+				timing = u.Dim(fmt.Sprintf(" (%s -> %s · %.1fs)", formatDuration(clip.StartTime), formatDuration(clip.EndTime), clip.EffectiveDuration()))
+			} else if d := clip.EffectiveDuration(); d > 0 {
+				timing = u.Dim(fmt.Sprintf(" (%s)", formatDuration(d)))
 			}
+			angleTag := ""
+			if clip.Angle != "" {
+				angleTag = " " + u.Dim("["+clip.Angle+"]")
+			}
+			fmt.Fprintf(u.Err, "%s %s%s%s\n", u.TagStep(i+1, len(selected)), u.Bold(clip.Title), angleTag, timing)
 
 			var destPath string
 			if tempMergeDir != "" {
@@ -335,20 +358,44 @@ func runExport(ctx context.Context, urls []string, opts Options, stdout, stderr 
 			downloadedFiles = append(downloadedFiles, destPath)
 		}
 
+		fmt.Fprintln(u.Out)
 		if opts.Merge && len(downloadedFiles) > 1 {
 			mergedPath := resolveMergedOutputPath(opts.OutputDir, opts.Output, result.Title)
 			if err := downloader.MergeClips(ctx, downloadedFiles, mergedPath, dlOpts); err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "Exported merged video: %s\n", mergedPath)
+			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %s%s", mergedPath, fileSizeSuffix(mergedPath))))
 		} else if len(downloadedFiles) == 1 {
-			fmt.Fprintf(stdout, "Exported: %s\n", downloadedFiles[0])
+			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %s%s", downloadedFiles[0], fileSizeSuffix(downloadedFiles[0]))))
 		} else {
-			fmt.Fprintf(stdout, "Exported %d clips.\n", len(downloadedFiles))
+			fmt.Fprintf(u.Out, "%s\n", u.GreenB(fmt.Sprintf("✓ Exported %d clips.", len(downloadedFiles))))
 		}
 	}
 
 	return nil
+}
+
+func fileSizeSuffix(path string) string {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%s)", ui.FormatBytes(info.Size()))
+}
+
+func printError(u *ui.UI, err error) {
+	msg := err.Error()
+	fmt.Fprintf(u.Err, "\n%s %s\n", u.RedB("✗ Error:"), msg)
+
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "ffmpeg not found"):
+		fmt.Fprintf(u.Err, "  %s\n", u.Dim("Install ffmpeg: 'brew install ffmpeg' (Mac) or 'winget install Gyan.FFmpeg' (Windows)."))
+	case strings.Contains(lower, "not a hudl.com"):
+		fmt.Fprintf(u.Err, "  %s\n", u.Dim("Open the video or playlist in your browser and copy the full hudl.com address."))
+	case strings.Contains(lower, "camera angle"):
+		fmt.Fprintf(u.Err, "  %s\n", u.Dim("Run with --list-clips first to see the exact camera angle names."))
+	}
 }
 
 func resolveMergedOutputPath(outputDir, template, gameTitle string) string {
@@ -360,9 +407,9 @@ func resolveMergedOutputPath(outputDir, template, gameTitle string) string {
 	return downloader.ResolveOutputPath(outputDir, tmpl, gameTitle, dummy, 1)
 }
 
-func printClipTable(w io.Writer, clips []hudl.Clip) {
-	fmt.Fprintf(w, "\n%-4s %-6s %-10s %-19s %-10s %s\n", "#", "FMT", "DURATION", "RANGE", "ANGLE", "TITLE")
-	fmt.Fprintf(w, "%-4s %-6s %-10s %-19s %-10s %s\n", "---", "----", "--------", "-----------------", "--------", "-----")
+func printClipTable(u *ui.UI, clips []hudl.Clip) {
+	fmt.Fprintf(u.Out, "\n%s\n", u.Dim(fmt.Sprintf("%-4s %-6s %-10s %-19s %-10s %s", "#", "FMT", "DURATION", "RANGE", "ANGLE", "TITLE")))
+	fmt.Fprintf(u.Out, "%s\n", u.Dim(fmt.Sprintf("%-4s %-6s %-10s %-19s %-10s %s", "---", "----", "--------", "-----------------", "--------", "-----")))
 
 	var angleHint []string
 	for _, c := range clips {
@@ -381,12 +428,17 @@ func printClipTable(w io.Writer, clips []hudl.Clip) {
 		if len(angleHint) == 0 && len(c.AvailableAngles) > 1 {
 			angleHint = c.AvailableAngles
 		}
-		fmt.Fprintf(w, "%-4d %-6s %-10s %-19s %-10s %s\n", c.Index, strings.ToUpper(c.Format), dur, rng, angle, c.Title)
+		idxStr := u.Cyan(fmt.Sprintf("%-4d", c.Index))
+		fmt.Fprintf(u.Out, "%s %-6s %-10s %-19s %-10s %s\n", idxStr, strings.ToUpper(c.Format), dur, rng, angle, c.Title)
 	}
 	if len(angleHint) > 1 {
-		fmt.Fprintf(w, "\nAvailable camera angles: %s (use --angle <name> or --angle all)\n", strings.Join(angleHint, ", "))
+		fmt.Fprintf(u.Out, "\n%s %s %s\n",
+			u.Dim("Available camera angles:"),
+			strings.Join(angleHint, ", "),
+			u.Dim("(use --angle <name> or --angle all)"),
+		)
 	}
-	fmt.Fprintln(w)
+	fmt.Fprintln(u.Out)
 }
 
 func formatDuration(sec float64) string {
@@ -436,6 +488,7 @@ Options:
       --force           Overwrite existing output files
       --browser PATH    Path to Chrome/Brave/Edge/Chromium binary
       --show-browser    Show the browser window while loading the Hudl page
+      --no-color        Disable colored terminal output
       --timeout SECS    Page extraction timeout in seconds (default: 25)
       --debug-dump      Write redacted debug-extract.json for troubleshooting
   -v, --verbose         Print detailed diagnostic logs

@@ -19,6 +19,7 @@ import (
 
 	"github.com/morellonet/hudlexporter/internal/browser"
 	"github.com/morellonet/hudlexporter/internal/hudl"
+	"github.com/morellonet/hudlexporter/internal/ui"
 )
 
 // Options controls download behavior.
@@ -32,18 +33,27 @@ type Options struct {
 	Verbose    bool
 	FFmpegPath string
 	LogWriter  io.Writer
+	UI         *ui.UI
 }
 
-// DownloadClip exports a single Hudl clip (direct MP4 or HLS .m3u8) to destPath.
-func DownloadClip(ctx context.Context, clip hudl.Clip, destPath string, opts Options) error {
+func resolveUI(opts Options) (*ui.UI, io.Writer) {
 	out := opts.LogWriter
 	if out == nil {
 		out = os.Stderr
 	}
+	if opts.UI != nil {
+		return opts.UI, out
+	}
+	return ui.New(os.Stdout, out, false), out
+}
+
+// DownloadClip exports a single Hudl clip (direct MP4 or HLS .m3u8) to destPath.
+func DownloadClip(ctx context.Context, clip hudl.Clip, destPath string, opts Options) error {
+	u, out := resolveUI(opts)
 
 	if !opts.Overwrite {
 		if info, err := os.Stat(destPath); err == nil && info.Size() > 0 {
-			fmt.Fprintf(out, "[download] %s already exists (use --force to overwrite)\n", destPath)
+			fmt.Fprintf(out, "  %s %s %s\n", u.Dim("skipped"), destPath, u.Dim("(already exists; use --force to overwrite)"))
 			return nil
 		}
 	}
@@ -64,10 +74,7 @@ func DownloadClip(ctx context.Context, clip hudl.Clip, destPath string, opts Opt
 }
 
 func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opts Options) error {
-	out := opts.LogWriter
-	if out == nil {
-		out = os.Stderr
-	}
+	u, out := resolveUI(opts)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clip.StreamURL, nil)
 	if err != nil {
@@ -95,7 +102,9 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 		return fmt.Errorf("create temp file %q: %w", partPath, err)
 	}
 
-	fmt.Fprintf(out, "[download] Destination: %s\n", destPath)
+	if opts.Verbose {
+		fmt.Fprintf(out, "  %s %s\n", u.Dim("Destination:"), destPath)
+	}
 
 	total := resp.ContentLength
 	var written int64
@@ -113,8 +122,8 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 			}
 			written += int64(n)
 
-			if time.Since(lastPrint) >= 250*time.Millisecond {
-				printDownloadProgress(out, written, total, time.Since(start))
+			if time.Since(lastPrint) >= 150*time.Millisecond {
+				printDownloadProgress(u, out, written, total, time.Since(start))
 				lastPrint = time.Now()
 			}
 		}
@@ -133,7 +142,7 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 		return fmt.Errorf("close output file: %w", err)
 	}
 
-	printDownloadProgress(out, written, total, time.Since(start))
+	printDownloadProgress(u, out, written, total, time.Since(start))
 	fmt.Fprintln(out)
 
 	if err := replaceFile(partPath, destPath); err != nil {
@@ -143,10 +152,7 @@ func downloadDirectMP4(ctx context.Context, clip hudl.Clip, destPath string, opt
 }
 
 func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, opts Options, isHLS bool) error {
-	out := opts.LogWriter
-	if out == nil {
-		out = os.Stderr
-	}
+	u, out := resolveUI(opts)
 
 	ffmpegBin := opts.FFmpegPath
 	if ffmpegBin == "" {
@@ -209,14 +215,9 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 		partPath,
 	)
 
-	if clip.IsTimeSliced() {
-		fmt.Fprintf(out, "[clip] Range: %s -> %s (%.1fs)\n",
-			formatTimestamp(clip.StartTime),
-			formatTimestamp(clip.EndTime),
-			clip.EffectiveDuration(),
-		)
+	if opts.Verbose {
+		fmt.Fprintf(out, "  %s %s\n", u.Dim("Destination:"), destPath)
 	}
-	fmt.Fprintf(out, "[download] Destination: %s\n", destPath)
 
 	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
 	stdout, err := cmd.StdoutPipe()
@@ -232,6 +233,8 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 
 	scanner := bufio.NewScanner(stdout)
 	var outTime, totalSize, speed string
+	var outTimeUs int64
+	expectedDur := clip.EffectiveDuration()
 	lastPrint := time.Time{}
 
 	for scanner.Scan() {
@@ -243,17 +246,47 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 		switch k {
 		case "out_time":
 			outTime = strings.TrimSpace(v)
+		case "out_time_us", "out_time_ms":
+			if us, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+				outTimeUs = us
+			}
 		case "total_size":
 			totalSize = strings.TrimSpace(v)
 		case "speed":
 			speed = strings.TrimSpace(v)
 		case "progress":
-			if time.Since(lastPrint) >= 300*time.Millisecond || v == "end" {
+			isEnd := v == "end"
+			if time.Since(lastPrint) >= 150*time.Millisecond || isEnd {
 				sizeStr := ""
 				if sz, err := strconv.ParseInt(totalSize, 10, 64); err == nil && sz > 0 {
 					sizeStr = formatBytes(sz)
 				}
-				fmt.Fprintf(out, "\r[hls] time=%s  size=%-10s  speed=%-8s", trimTimeFraction(outTime), sizeStr, speed)
+				speedClean := strings.TrimSpace(speed)
+				if speedClean == "N/A" {
+					speedClean = ""
+				}
+
+				if expectedDur > 0 {
+					frac := float64(outTimeUs) / (expectedDur * 1e6)
+					if isEnd {
+						frac = 1.0
+					}
+					metaParts := make([]string, 0, 2)
+					if sizeStr != "" {
+						metaParts = append(metaParts, sizeStr)
+					}
+					if speedClean != "" {
+						metaParts = append(metaParts, speedClean)
+					}
+					meta := ""
+					if len(metaParts) > 0 {
+						meta = "  " + u.Dim(strings.Join(metaParts, " · "))
+					}
+					fmt.Fprintf(out, "%s  %s%s", u.ClearLine(), u.ProgressBar(frac, 22), meta)
+				} else {
+					fmt.Fprintf(out, "%s  %s time=%s  size=%-10s  speed=%-8s",
+						u.ClearLine(), u.Cyan("[hls]"), trimTimeFraction(outTime), sizeStr, speedClean)
+				}
 				lastPrint = time.Now()
 			}
 		}
@@ -279,10 +312,7 @@ func downloadWithFFmpeg(ctx context.Context, clip hudl.Clip, destPath string, op
 
 // MergeClips losslessly concatenates multiple downloaded MP4 clips into a single output file via ffmpeg.
 func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts Options) error {
-	out := opts.LogWriter
-	if out == nil {
-		out = os.Stderr
-	}
+	u, out := resolveUI(opts)
 	if len(inputFiles) == 0 {
 		return fmt.Errorf("no clips to merge")
 	}
@@ -322,7 +352,7 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 	partPath := destPath + ".part.mp4"
 	_ = os.Remove(partPath)
 
-	fmt.Fprintf(out, "[merge] Merging %d clips into %s...\n", len(inputFiles), destPath)
+	spin := u.StartSpinner(fmt.Sprintf("%s Combining %d clips into %s...", u.TagMerge(), len(inputFiles), filepath.Base(destPath)))
 	cmd := exec.CommandContext(ctx, ffmpegBin,
 		"-hide_banner",
 		"-loglevel", "error",
@@ -341,6 +371,7 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Run(); err != nil {
+		spin.Stop("")
 		_ = os.Remove(partPath)
 		errMsg := strings.TrimSpace(stderrBuf.String())
 		if errMsg != "" {
@@ -348,10 +379,12 @@ func MergeClips(ctx context.Context, inputFiles []string, destPath string, opts 
 		}
 		return fmt.Errorf("ffmpeg merge failed: %w", err)
 	}
+	spin.Stop(fmt.Sprintf("%s Combined %d clips into %s", u.TagMerge(), len(inputFiles), filepath.Base(destPath)))
 
 	if err := replaceFile(partPath, destPath); err != nil {
 		return fmt.Errorf("finalize merged video %q: %w", destPath, err)
 	}
+	_ = out
 	return nil
 }
 
@@ -504,7 +537,7 @@ func formatFFmpegHeaders(clip hudl.Clip) string {
 	return strings.Join(lines, "\r\n") + "\r\n"
 }
 
-func printDownloadProgress(w io.Writer, written, total int64, elapsed time.Duration) {
+func printDownloadProgress(u *ui.UI, w io.Writer, written, total int64, elapsed time.Duration) {
 	secs := elapsed.Seconds()
 	if secs < 0.001 {
 		secs = 0.001
@@ -512,7 +545,7 @@ func printDownloadProgress(w io.Writer, written, total int64, elapsed time.Durat
 	speed := float64(written) / secs
 
 	if total > 0 {
-		pct := float64(written) * 100 / float64(total)
+		frac := float64(written) / float64(total)
 		eta := "--:--"
 		if speed > 0 && written < total {
 			rem := time.Duration(float64(total-written)/speed) * time.Second
@@ -520,10 +553,11 @@ func printDownloadProgress(w io.Writer, written, total int64, elapsed time.Durat
 		} else if written >= total {
 			eta = "00:00"
 		}
-		fmt.Fprintf(w, "\r[download] %5.1f%% of %-10s at %-10s/s ETA %s", pct, formatBytes(total), formatBytes(int64(speed)), eta)
+		meta := u.Dim(fmt.Sprintf("%s / %s · %s/s · ETA %s", formatBytes(written), formatBytes(total), formatBytes(int64(speed)), eta))
+		fmt.Fprintf(w, "%s  %s  %s", u.ClearLine(), u.ProgressBar(frac, 22), meta)
 		return
 	}
-	fmt.Fprintf(w, "\r[download] %-10s at %-10s/s", formatBytes(written), formatBytes(int64(speed)))
+	fmt.Fprintf(w, "%s  %s  %s", u.ClearLine(), u.Cyan("[download]"), u.Dim(fmt.Sprintf("%s · %s/s", formatBytes(written), formatBytes(int64(speed)))))
 }
 
 func formatBytes(b int64) string {
