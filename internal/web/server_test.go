@@ -161,3 +161,58 @@ func TestCreateStoreZip(t *testing.T) {
 		t.Errorf("unexpected first file contents: %q", buf.String())
 	}
 }
+
+func TestStaticAssetCompressionETagAndHTML5(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv, err := NewServer(ctx, Config{
+		DataDir: t.TempDir(),
+		TmpDir:  t.TempDir(),
+		CLIBin:  "/bin/echo",
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Plain GET / returns valid HTML5 with GitHub link, viewport-fit=cover, and ETag
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /: expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<!doctype html>",
+		`viewport-fit=cover`,
+		`https://github.com/morellonet/hudlexporter`,
+		`<footer`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET / missing %q", want)
+		}
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("GET / missing ETag header")
+	}
+
+	// Conditional GET with matching ETag returns 304 Not Modified
+	req304 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified, got %d", rec304.Code)
+	}
+
+	// Gzip-capable client receives pre-compressed CSS
+	reqGz := httptest.NewRequest(http.MethodGet, "/styles.css", nil)
+	reqGz.Header.Set("Accept-Encoding", "gzip")
+	recGz := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recGz, reqGz)
+	if recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding on /styles.css, got %q", recGz.Header().Get("Content-Encoding"))
+	}
+}

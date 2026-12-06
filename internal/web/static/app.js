@@ -577,17 +577,20 @@
     return b === 2 ? 'right' : b === 1 ? 'middle' : 'left';
   }
 
-  canvas.addEventListener('mousedown', (ev) => {
+  canvas.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
     canvas.focus();
     const { x, y } = canvasCoords(ev);
     sendInput({ type: 'mouse', action: 'down', x, y, button: mouseButtonName(ev.button) });
   });
-  canvas.addEventListener('mouseup', (ev) => {
+  canvas.addEventListener('pointerup', (ev) => {
+    ev.preventDefault();
     const { x, y } = canvasCoords(ev);
     sendInput({ type: 'mouse', action: 'up', x, y, button: mouseButtonName(ev.button) });
   });
   let lastMove = 0;
-  canvas.addEventListener('mousemove', (ev) => {
+  canvas.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType === 'touch' && ev.buttons === 0) return;
     const now = performance.now();
     if (now - lastMove < 40) return;
     lastMove = now;

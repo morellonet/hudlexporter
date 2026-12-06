@@ -2,9 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Export Hudl games, highlights, and multi-angle playlist clips directly in your browser.">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="hudlexporter">
   <title>hudlexporter — Export Hudl Games &amp; Clips</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M12 9.5l11 6.5-11 6.5z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preload" href="/styles.css" as="style">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -20,7 +27,7 @@
         <button id="btn-signin" type="button" class="btn btn-secondary btn-sm">Sign in to Hudl</button>
         <button id="btn-signout" type="button" class="btn btn-ghost btn-sm" hidden>Hudl sign out</button>
         <span id="app-user-sep" class="topbar-sep" hidden aria-hidden="true"></span>
-        <span id="app-user-badge" class="pill pill-muted" hidden></span>
+        <span id="app-user-badge" class="pill pill-muted user-pill" hidden></span>
         <button id="btn-app-logout" type="button" class="btn btn-ghost btn-sm" hidden>Log out</button>
       </div>
     </div>
@@ -49,7 +56,7 @@
 
         <form id="login-form" class="stack" hidden>
           <label for="login-username" class="sr-only">Username or email</label>
-          <input id="login-username" type="text" autocomplete="username" placeholder="Username or email" required>
+          <input id="login-username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username or email" required>
           <label for="login-password" class="sr-only">Password</label>
           <input id="login-password" type="password" autocomplete="current-password" placeholder="Password" required>
           <button id="btn-login-submit" type="submit" class="btn btn-primary">Sign in</button>
@@ -61,7 +68,7 @@
     <section id="passcode-section" class="card card-narrow" hidden aria-labelledby="passcode-title">
       <h1 id="passcode-title">Enter Access Passcode</h1>
       <p class="muted">This hudlexporter server requires a passcode to continue.</p>
-      <form id="passcode-form" class="stack">
+      <form id="passcode-form" class="stack login-stack">
         <label for="passcode-input" class="sr-only">Passcode</label>
         <input id="passcode-input" type="password" autocomplete="current-password" placeholder="Passcode" required>
         <p id="passcode-error" class="alert alert-error" role="alert" hidden></p>
@@ -82,6 +89,7 @@
             type="url"
             inputmode="url"
             autocomplete="off"
+            autocapitalize="none"
             spellcheck="false"
             placeholder="https://app.hudl.com/watch/team/... or https://www.hudl.com/video/..."
             required
@@ -101,7 +109,7 @@
       <section id="clips-section" class="card" hidden aria-labelledby="playlist-title">
         <div class="section-head">
           <div>
-            <h2 id="playlist-title"></h2>
+            <h2 id="playlist-title">Clips</h2>
             <p id="playlist-meta" class="muted"></p>
           </div>
           <div id="select-actions" class="btn-group">
@@ -157,7 +165,7 @@
       </section>
 
       <!-- Live Export Progress & Download Result -->
-      <section id="progress-section" class="card" hidden aria-live="polite">
+      <section id="progress-section" class="card" hidden aria-live="polite" aria-labelledby="progress-title">
         <div class="section-head">
           <div>
             <h2 id="progress-title">Exporting…</h2>
@@ -186,6 +194,18 @@
     </div>
   </main>
 
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <a class="github-link" href="https://github.com/morellonet/hudlexporter" target="_blank" rel="noopener noreferrer">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+        <span>morellonet/hudlexporter on GitHub</span>
+      </a>
+      <span class="footer-note">Powered by the hudlexporter CLI</span>
+    </div>
+  </footer>
+
   <!-- Interactive Per-User Hudl Sign-In Modal -->
   <dialog id="login-dialog" class="login-dialog" aria-labelledby="login-dialog-title">
     <div class="dialog-head">
@@ -201,9 +221,9 @@
     </div>
 
     <form id="paste-form" class="paste-bar">
-      <label for="paste-input" class="sr-only">Paste email, password, or 2FA code into focused field</label>
-      <input id="paste-input" type="text" autocomplete="off" placeholder="Optional: paste email, password, or MFA code into the selected Hudl field">
-      <button type="submit" class="btn btn-secondary btn-sm">Paste into field</button>
+      <label for="paste-input" class="sr-only">Type or paste email, password, or 2FA code into selected Hudl field</label>
+      <input id="paste-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Type or paste email, password, or 2FA code into the selected Hudl field">
+      <button type="submit" class="btn btn-secondary btn-sm">Send text</button>
     </form>
   </dialog>
 
