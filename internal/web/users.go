@@ -84,16 +84,20 @@ func (u *Users) current() *userSet {
 	u.checked = time.Now()
 	fi, err := os.Stat(u.path)
 	if err != nil {
-		if u.size != -1 {
-			if os.IsNotExist(err) {
+		if os.IsNotExist(err) {
+			if u.size != -1 {
 				log.Printf("users: %s not present (user account login disabled; open access unless passcode set)", u.path)
-			} else {
-				log.Printf("users: %v", err)
 			}
+			u.set = &userSet{byName: map[string]*UserEntry{}, fileExists: false}
+			u.size = -1
+			u.modTime = time.Time{}
+			return u.set
 		}
-		u.set = &userSet{byName: map[string]*UserEntry{}, fileExists: false}
-		u.size = -1
-		u.modTime = time.Time{}
+		// Fail closed on unexpected stat errors (e.g. permission denied) rather than silently opening access.
+		log.Printf("users: %v (failing closed; check file ownership/permissions)", err)
+		if u.size < 0 {
+			u.set = &userSet{byName: map[string]*UserEntry{}, fileExists: true}
+		}
 		return u.set
 	}
 	if fi.ModTime().Equal(u.modTime) && fi.Size() == u.size {
