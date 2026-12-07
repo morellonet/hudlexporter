@@ -3,6 +3,13 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.6](https://github.com/morellonet/hudlexporter/compare/v0.1.5...v0.1.6) (2026-12-07)
+
+
+### Features
+
+* **web:** add mobile-optimized PWA with VAPID Web Push alerts and native iOS/Android saving ([83c0719](https://github.com/morellonet/hudlexporter/commit/83c0719f814bb96bfb861aaa068a78887f5cfcba)), closes [#9](https://github.com/morellonet/hudlexporter/issues/9)
+
 ## [0.1.5](https://github.com/morellonet/hudlexporter/compare/v0.1.4...v0.1.5) (2026-12-07)
 
 
