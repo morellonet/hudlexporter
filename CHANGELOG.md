@@ -3,6 +3,13 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.5](https://github.com/morellonet/hudlexporter/compare/v0.1.4...v0.1.5) (2026-12-07)
+
+
+### Code Refactoring
+
+* **auth:** simplify users.txt format by removing unused rw/ro role column ([9e52c6a](https://github.com/morellonet/hudlexporter/commit/9e52c6abb50a0974cc64db78abed2653952df811))
+
 ## [0.1.4](https://github.com/morellonet/hudlexporter/compare/v0.1.3...v0.1.4) (2026-12-07)
 
 
