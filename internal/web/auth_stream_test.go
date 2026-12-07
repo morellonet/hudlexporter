@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -140,10 +141,24 @@ func TestDispatchBrowserInputRealBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	profileDir, err := os.MkdirTemp("", "hudlexporter-input-test-*")
+	if err != nil {
+		t.Fatalf("mkdir temp profile: %v", err)
+	}
+	defer func() {
+		// Chromium child processes may briefly flush profile files after Close().
+		for i := 0; i < 5; i++ {
+			if os.RemoveAll(profileDir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+
 	sess, err := browser.Launch(ctx, browser.LaunchOptions{
 		Headless:    true,
 		BrowserPath: bInfo.Path,
-		ProfileDir:  t.TempDir(),
+		ProfileDir:  profileDir,
 		NoSandbox:   true,
 	})
 	if err != nil {
