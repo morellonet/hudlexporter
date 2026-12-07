@@ -4,7 +4,7 @@
 # Quick start (open LAN / local access):
 #   mkdir -p data config
 #   docker compose up -d
-#   open http://localhost:8080
+#   open http://127.0.0.1:8080
 #
 # Authenticated deployment (Google OAuth + config/users.txt):
 #   cp env.example .env                        # set SESSION_KEY, BASE_URL, GOOGLE_CLIENT_*
@@ -24,7 +24,7 @@ services:
         required: false
 
     # Bind localhost by default if placing behind a reverse proxy (Caddy/Nginx/Traefik/Cloudflare Tunnel).
-    # Change to "8080:8080" (or HUDLEXPORTER_BIND=0.0.0.0:8080) to expose directly on your LAN.
+    # Change to "8080:8080" (or HUDLEXPORTER_BIND=8080) to expose directly on your LAN.
     ports:
       - "${HUDLEXPORTER_BIND:-127.0.0.1:8080}:8080"
 
@@ -35,21 +35,35 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    cpus: 2
-    mem_limit: 4g
-    memswap_limit: 4g
-    pids_limit: 256
-    shm_size: 512m
 
-    # RAM-backed ephemeral scratch space for Chromium cache and FFmpeg clip staging
-    # (counts against mem_limit on cgroups v2, so keep size <= half of mem_limit)
+    # Resource constraints (sized for headless Chromium + concurrent FFmpeg remuxes):
+    # - cpus: enough headroom for parallel HLS segment fetches & lossless remuxing.
+    # - mem_limit/memswap_limit: matched to disallow swap thrashing; MUST cover both
+    #   Chromium/FFmpeg RSS (~1-2g) AND tmpfs /tmp usage (counts toward mem_limit on cgroups v2).
+    # - pids_limit: each Chromium instance spawns ~60-110 threads plus FFmpeg workers;
+    #   512 prevents fork-bombs while allowing 2-3 concurrent sessions safely.
+    # - shm_size: Chromium uses /dev/shm for page rendering & screencast frames; <512m risks tab crashes.
+    # - nofile: headroom for Chromium sockets + concurrent HLS segment downloads + SSE/WS clients.
+    cpus: 4
+    mem_limit: 6g
+    memswap_limit: 6g
+    pids_limit: 512
+    shm_size: 1g
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+
+    # RAM-backed ephemeral scratch space for Chromium cache and staged MP4/ZIP exports.
+    # Sized at 4g to accommodate full-game 1080p Hudl exports (~1.5-3.5g) without hitting disk;
+    # counts against mem_limit on Linux cgroups v2, leaving ~2g headroom for processes.
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=2g,uid=${PUID:-1000},gid=${PGID:-1000},mode=1700
+      - /tmp:rw,noexec,nosuid,nodev,size=4g,uid=${PUID:-1000},gid=${PGID:-1000},mode=1700
 
+    # Disk bounds: root FS is read-only and exports stay in tmpfs; only per-user Hudl browser
+    # profiles write to ./data (~20-80 MiB/user, auto-pruned after HUDLEXPORTER_SESSION_TTL).
     volumes:
-      # Persistent isolated per-user Hudl browser profiles (auto-cleaned after SESSION_TTL)
       - ./data:/data:rw
-      # Optional hot-reloaded account allowlist (mounted read-only)
       - ./config:/config:ro
 
     environment:
@@ -64,8 +78,9 @@ services:
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       # Optional legacy shared passcode (ignored when config/users.txt exists)
       HUDLEXPORTER_ACCESS_CODE: "${HUDLEXPORTER_ACCESS_CODE:-}"
-      # Resource & retention tuning
+      # Concurrency & retention tuning
       HUDLEXPORTER_MAX_CONCURRENT: "${HUDLEXPORTER_MAX_CONCURRENT:-2}"
+      HUDLEXPORTER_MAX_LOGIN_SESSIONS: "${HUDLEXPORTER_MAX_LOGIN_SESSIONS:-3}"
       HUDLEXPORTER_SESSION_TTL: "${HUDLEXPORTER_SESSION_TTL:-24h}"
       HUDLEXPORTER_JOB_TTL: "${HUDLEXPORTER_JOB_TTL:-30m}"
 
@@ -76,6 +91,7 @@ services:
       start_period: 5s
       retries: 3
 
+    # Bound stdout log disk usage to 30 MiB max
     logging:
       driver: json-file
       options:
@@ -85,6 +101,7 @@ services:
     # Optional: attach to an existing internal reverse-proxy network (e.g. Caddy)
     # and remove the `ports:` section above so the app is only reachable via TLS proxy.
     # networks:
+    #   - default
     #   - edge-internal
 
 # networks:

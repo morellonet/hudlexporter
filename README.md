@@ -305,8 +305,8 @@ When `config/users.txt` does **not** exist, `hudlexporter` runs in zero-friction
 
 Both [`Dockerfile`](Dockerfile) and [`compose.yaml`](compose.yaml) follow a minimal, defense-in-depth profile:
 - **Minimal Alpine Linux base (`alpine:3.21`):** Multi-stage static Go build with a strict allowlist [`.dockerignore`](.dockerignore) (`.env` and `config/users.txt` never enter the build context). Runtime contains only `chromium`, `ffmpeg`, `ca-certificates`, `tzdata`, `tini`, and `font-noto`. Multi-arch images (`linux/amd64` and `linux/arm64`) are published to GHCR with SBOM and build provenance attestations.
-- **Unprivileged & immutable:** Runs as non-root `${PUID}:${PGID}` (`1000:1000`) with root-owned `0555` binaries, `read_only: true`, `./config:/config:ro`, `cap_drop: [ALL]`, `no-new-privileges:true`, `cpus: 2`, `mem_limit: 4g`, `memswap_limit: 4g`, and `pids_limit: 256`.
-- **RAM-only scratch space:** `/tmp` is mounted as `tmpfs` (`size=2g`) with `noexec,nosuid,nodev` and `0700` ownership so Chromium caches and temporary MP4 segments never hit disk.
+- **Unprivileged & resource-bounded:** Runs as non-root `${PUID}:${PGID}` (`1000:1000`) with root-owned `0555` binaries, `read_only: true`, `./config:/config:ro`, `cap_drop: [ALL]`, `no-new-privileges:true`, `cpus: 4`, `mem_limit: 6g`, `memswap_limit: 6g`, `pids_limit: 512`, `shm_size: 1g`, and `nofile: 8192`.
+- **RAM-only scratch space & bounded disk:** `/tmp` is mounted as `tmpfs` (`size=4g`, sized for full-game 1080p exports while leaving 2g process headroom inside `mem_limit`) with `noexec,nosuid,nodev` and `0700` ownership so Chromium caches and temporary MP4 segments never hit disk. Only per-user browser profiles write to `./data` (auto-pruned after `HUDLEXPORTER_SESSION_TTL`), and JSON logs rotate at 30 MiB max.
 - **Verified in CI & scanned daily:** Every CI run validates `compose.yaml`, builds the image, boots it with full read-only/dropped-capability flags in both open and `/config/users.txt` authenticated modes, and checks `/healthz` + login enforcement. Daily Trivy scans automatically detect and rebuild the image whenever fixable OS, Chromium, or `ffmpeg` CVEs ship upstream.
 
 ---
