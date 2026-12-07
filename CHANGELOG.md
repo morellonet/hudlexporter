@@ -3,6 +3,13 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.4](https://github.com/morellonet/hudlexporter/compare/v0.1.3...v0.1.4) (2026-12-07)
+
+
+### Features
+
+* **web:** add Open Graph and X/Twitter social sharing card with 1200x630 visual and tests ([0dc90df](https://github.com/morellonet/hudlexporter/commit/0dc90dfddfa936ec83459fad008fc3ae5b9e3202))
+
 ## [0.1.3](https://github.com/morellonet/hudlexporter/compare/v0.1.2...v0.1.3) (2026-12-07)
 
 
