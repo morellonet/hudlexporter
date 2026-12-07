@@ -298,8 +298,23 @@ When `config/users.txt` does **not** exist, `hudlexporter` runs in zero-friction
 | `TRUSTED_PROXIES` | *(empty)* | Comma-separated proxy CIDRs trusted for `X-Real-IP` login rate limiting |
 | `HUDLEXPORTER_ACCESS_CODE` | *(empty)* | Optional legacy shared passcode (ignored when `config/users.txt` exists) |
 | `HUDLEXPORTER_MAX_CONCURRENT` | `2` | Maximum concurrent CLI/`ffmpeg` export jobs (extra requests queue cleanly) |
+| `HUDLEXPORTER_MAX_LOGIN_SESSIONS` | `3` | Maximum concurrent interactive Hudl browser sign-in windows |
 | `HUDLEXPORTER_SESSION_TTL` | `24h` | Idle timeout before per-user Hudl browser profiles are pruned |
 | `HUDLEXPORTER_JOB_TTL` | `30m` | Retention period for completed download files in `tmpfs` |
+
+### Resource Sizing & Tuning
+
+Because `hudlexporter` runs headless Chromium alongside concurrent `ffmpeg` remuxes and RAM-staged MP4 exports, [`compose.yaml`](compose.yaml) sets explicit container resource limits with room to scale up on larger hosts:
+
+| Compose Setting | Default | High-Capacity Example | Guidance |
+|---|---|---|---|
+| `cpus` | `4` | `8` | Parallel HLS segment fetches, Chromium page rendering, and lossless `ffmpeg` remuxing |
+| `mem_limit` / `memswap_limit` | `6g` / `6g` | `16g` / `16g` | Match both values to disable swap thrashing; must cover Chromium/FFmpeg RSS (~350–600 MiB/session) **plus** `/tmp` `tmpfs` (which counts toward `mem_limit` on Linux cgroups v2) |
+| `tmpfs` (`/tmp`) | `4g` | `10g` | RAM disk for staged `.mp4`/`.zip` exports (full-game 1080p Hudl exports are ~1.5–3.5 GiB; merging briefly uses ~2× final size). Keep at least 2 GiB below `mem_limit` |
+| `pids_limit` | `512` | `1024` | Each headless Chromium instance spawns ~60–110 threads plus `ffmpeg` workers; scale up if increasing `HUDLEXPORTER_MAX_CONCURRENT` or `HUDLEXPORTER_MAX_LOGIN_SESSIONS` |
+| `shm_size` | `1g` | `2g` | Chromium `/dev/shm` shared memory for rendering & screencast frames (`<512m` risks tab crashes) |
+| `ulimits.nofile` | `8192` | `16384` | Open file descriptor headroom for Chromium, parallel HLS sockets, and SSE/WebSocket streams |
+| Disk (`./data` & logs) | bounded | bounded | Root FS is `read_only: true` and exports stay in `tmpfs`; only per-user profiles write to `./data` (~20–80 MiB/user, auto-pruned by `HUDLEXPORTER_SESSION_TTL`), and JSON logs rotate at 30 MiB max |
 
 ### Container Security Hardening
 
