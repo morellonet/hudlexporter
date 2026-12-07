@@ -3,6 +3,13 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.2](https://github.com/morellonet/hudlexporter/compare/v0.1.1...v0.1.2) (2026-12-07)
+
+
+### Features
+
+* **web:** adopt Hudl-inspired light theme and update README web screencast ([ac688f9](https://github.com/morellonet/hudlexporter/commit/ac688f969550ae604db427bd1770dbffc6633d3b))
+
 ## [0.1.1](https://github.com/morellonet/hudlexporter/compare/v0.1.0...v0.1.1) (2026-12-06)
 
 
