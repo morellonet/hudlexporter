@@ -142,7 +142,7 @@ jobs:
         run: |
           DATA_DIR=$(mktemp -d)
           CFG_DIR=$(mktemp -d)
-          printf 'ci-coach ci-secret-pass rw\ncoach@example.com google rw\n' > "${CFG_DIR}/users.txt"
+          printf 'ci-coach ci-secret-pass\ncoach@example.com google\n' > "${CFG_DIR}/users.txt"
           chmod 600 "${CFG_DIR}/users.txt"
           sudo chown -R 1000:1000 "$DATA_DIR" "$CFG_DIR"
 

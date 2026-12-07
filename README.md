@@ -276,11 +276,11 @@ When `config/users.txt` does **not** exist, `hudlexporter` runs in zero-friction
    ```
 2. Add users to `config/users.txt` (mounted **read-only** at `/config/users.txt` and hot-reloaded automatically — no container restart needed):
    ```text
-   # Format: <name>  <password | google | ->  <rw | ro>  [disabled]
-   coach@example.com       google                rw
-   assistant@example.com   google                rw
-   guest-coach             strong-passphrase-123 rw
-   # former-coach          old-password          rw   disabled
+   # Format: <name>  <password | google>  [disabled]
+   coach@example.com       google
+   assistant@example.com   google
+   guest-coach             strong-passphrase-123
+   # former-coach          old-password           disabled
    ```
 3. Configure `.env`:
    - Set `SESSION_KEY` (`openssl rand -hex 32`) so signed 180-day login cookies survive container restarts.

@@ -2,17 +2,17 @@
 # Mounted read-only at /config/users.txt and hot-reloaded automatically (no restart needed).
 #
 # Format (whitespace-separated, one user per line; lines starting with # are comments):
-#   <name>  <password | google | ->  <rw | ro>  [disabled]
+#   <name>  <password | google>  [disabled]
 #
 # Notes:
 #   - Set column 2 to "google" for Google OAuth sign-in (column 1 must be their Google email).
-#   - Set column 2 to a plaintext password for manually created local accounts.
-#   - Append "disabled" as a 4th column to revoke a user's access immediately without deleting the line.
-#   - Add "anonymous - ro" to allow unauthenticated access alongside named accounts.
+#   - Set column 2 to a password for manually created local accounts.
+#   - Append "disabled" (or "off") as a 3rd column to revoke access immediately without deleting the line.
+#   - Add "anonymous -" to allow unauthenticated access alongside named accounts.
 #   - If config/users.txt does not exist, hudlexporter runs in zero-friction open mode.
 #
 # Examples:
-# coach@example.com       google                rw
-# assistant@example.com   google                rw
-# guest-coach             strong-passphrase-123 rw
-# former-coach            old-password          rw   disabled
+# coach@example.com       google
+# assistant@example.com   google
+# guest-coach             strong-passphrase-123
+# former-coach            old-password            disabled

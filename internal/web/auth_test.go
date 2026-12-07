@@ -18,12 +18,13 @@ func TestParseUsersFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "users.txt")
 	content := `# comment line
-coach1                   pa#ss123        rw   # inline comment
-coach2                   otherpass       ro
-coach@example.com        google          rw
-oldcoach                 oldpass         rw   disabled
-offcoach                 offpass         rw   off
-#commented@example.com   google          rw
+coach1                   pa#ss123        # inline comment
+coach2                   otherpass
+coach@example.com        google
+oldcoach                 oldpass         disabled
+offcoach                 offpass         off
+badline                  secret          extra_token
+#commented@example.com   google
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -36,14 +37,14 @@ offcoach                 offpass         rw   off
 	if len(set.byName) != 3 {
 		t.Fatalf("expected 3 active users, got %d", len(set.byName))
 	}
-	if u := set.lookup("coach1"); u == nil || u.Secret != "pa#ss123" || u.Role != "rw" || u.Google {
+	if u := set.lookup("coach1"); u == nil || u.Secret != "pa#ss123" || u.Google {
 		t.Fatalf("unexpected coach1: %+v", u)
 	}
-	if u := set.lookup("COACH@EXAMPLE.COM"); u == nil || !u.Google || u.Role != "rw" {
+	if u := set.lookup("COACH@EXAMPLE.COM"); u == nil || !u.Google {
 		t.Fatalf("unexpected google user: %+v", u)
 	}
-	if set.lookup("oldcoach") != nil || set.lookup("offcoach") != nil {
-		t.Fatalf("disabled users must not be loaded")
+	if set.lookup("oldcoach") != nil || set.lookup("offcoach") != nil || set.lookup("badline") != nil {
+		t.Fatalf("disabled or malformed users must not be loaded")
 	}
 }
 
@@ -51,8 +52,8 @@ func TestPasswordLoginAndGoogleOAuthFlow(t *testing.T) {
 	dir := t.TempDir()
 	usersPath := filepath.Join(dir, "users.txt")
 	if err := os.WriteFile(usersPath, []byte(`
-coach                    s3cret-pass     rw
-coach@example.com        google          rw
+coach                    s3cret-pass
+coach@example.com        google
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}

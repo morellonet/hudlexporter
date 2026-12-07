@@ -225,7 +225,7 @@ func TestSocialShareCardMetadataAndAssets(t *testing.T) {
 	// Enable users.txt auth to prove link-preview crawlers (iMessage, WhatsApp, X, Slack, Teams)
 	// can still fetch HTML meta tags and OG images without authentication.
 	usersPath := filepath.Join(t.TempDir(), "users.txt")
-	if err := os.WriteFile(usersPath, []byte("coach@example.com google rw\n"), 0o600); err != nil {
+	if err := os.WriteFile(usersPath, []byte("coach@example.com google\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

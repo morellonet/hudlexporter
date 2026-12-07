@@ -33,8 +33,7 @@ const (
 // Principal describes the authenticated web application user.
 type Principal struct {
 	Name      string `json:"name"`
-	Role      string `json:"role"` // rw | ro
-	Via       string `json:"via"`  // password | google | anonymous
+	Via       string `json:"via"` // password | google | anonymous
 	Anonymous bool   `json:"anonymous"`
 }
 
@@ -270,7 +269,7 @@ func (a *AuthService) Middleware(next http.Handler) http.Handler {
 					var sc appSessionClaims
 					if json.Unmarshal(payload, &sc) == nil && time.Now().Unix() < sc.Exp {
 						if u := set.lookup(sc.User); u != nil && u.allowsVia(sc.Via) && (sc.Via != "password" || sc.Secret == a.fingerprint(u)) {
-							p = &Principal{Name: u.Name, Role: u.Role, Via: sc.Via}
+							p = &Principal{Name: u.Name, Via: sc.Via}
 							if time.Since(time.Unix(sc.Issued, 0)) > 24*time.Hour {
 								a.setSessionCookie(w, r, u, sc.Via)
 							}
@@ -282,7 +281,7 @@ func (a *AuthService) Middleware(next http.Handler) http.Handler {
 				}
 			}
 			if p == nil && set.anonymous {
-				p = &Principal{Name: "Guest", Role: "ro", Via: "anonymous", Anonymous: true}
+				p = &Principal{Name: "Guest", Via: "anonymous", Anonymous: true}
 			}
 		}
 
@@ -323,7 +322,7 @@ func (a *AuthService) handlePasswordLogin(w http.ResponseWriter, r *http.Request
 	log.Printf("auth: %s logged in with password from %s", u.Name, ip)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":   true,
-		"user": Principal{Name: u.Name, Role: u.Role, Via: "password"},
+		"user": Principal{Name: u.Name, Via: "password"},
 	})
 }
 

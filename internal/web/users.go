@@ -11,14 +11,13 @@ import (
 
 // UserEntry represents one active line in users.txt:
 //
-//	<name>  <password | google | ->  <rw | ro>  [disabled]
+//	<name>  <password | google>  [disabled]
 //
-// A fourth word "disabled" (or "off") disables the account without removing the line;
+// A third word "disabled" (or "off") disables the account without removing the line;
 // commenting out with "#" also disables it. Changes take effect within ~2 seconds without restart.
 type UserEntry struct {
 	Name   string
 	Secret string
-	Role   string // rw | ro
 	Google bool
 }
 
@@ -139,26 +138,22 @@ func parseUsersFile(path string) (*userSet, error) {
 		if len(fields) == 0 {
 			continue
 		}
-		if len(fields) == 4 && (strings.EqualFold(fields[3], "disabled") || strings.EqualFold(fields[3], "off")) {
+		if len(fields) == 3 && (strings.EqualFold(fields[2], "disabled") || strings.EqualFold(fields[2], "off")) {
 			log.Printf("users: line %d: %s is disabled", n, fields[0])
 			continue
 		}
-		if len(fields) != 3 {
-			log.Printf("users: line %d: expected \"<name> <password|google|-> <rw|ro> [disabled]\", skipped", n)
+		if len(fields) != 2 {
+			log.Printf("users: line %d: expected \"<name> <password|google> [disabled]\", skipped", n)
 			continue
 		}
 
-		name, secret, role := fields[0], fields[1], strings.ToLower(fields[2])
-		if role != "rw" && role != "ro" {
-			log.Printf("users: line %d: role %q is not rw or ro; treating as ro", n, role)
-			role = "ro"
-		}
+		name, secret := fields[0], fields[1]
 		if strings.EqualFold(name, "anonymous") {
 			set.anonymous = true
 			continue
 		}
 		if secret == "-" {
-			log.Printf("users: line %d: %s has no password, skipped", n, name)
+			log.Printf("users: line %d: %s has no password or provider, skipped", n, name)
 			continue
 		}
 
@@ -166,7 +161,6 @@ func parseUsersFile(path string) (*userSet, error) {
 		set.byName[strings.ToLower(name)] = &UserEntry{
 			Name:   name,
 			Secret: secret,
-			Role:   role,
 			Google: isGoogle,
 		}
 	}
