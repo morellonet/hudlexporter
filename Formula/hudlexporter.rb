@@ -1,24 +1,24 @@
 class Hudlexporter < Formula
   desc "yt-dlp-style CLI for exporting full games, camera angles, and clips from Hudl"
   homepage "https://github.com/morellonet/hudlexporter"
-  version "0.1.2"
+  version "0.1.3"
   license "MIT"
 
   depends_on "ffmpeg"
 
   on_macos do
     depends_on arch: :arm64
-    url "https://github.com/morellonet/hudlexporter/releases/download/v0.1.2/hudlexporter_0.1.2_darwin_arm64.tar.gz"
-    sha256 "ebcfc196dbdd17d028f198b9322ffcb0bfe14e1243a99277ec4fb99bd6ebecd9"
+    url "https://github.com/morellonet/hudlexporter/releases/download/v0.1.3/hudlexporter_0.1.3_darwin_arm64.tar.gz"
+    sha256 "35aa89d02685788535cc61ca5a8df7271d23b9cf5abc3f414fb01f0acf5620b4"
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/morellonet/hudlexporter/releases/download/v0.1.2/hudlexporter_0.1.2_linux_arm64.tar.gz"
-      sha256 "4003e6abd5484610f8acf923aeb136de01d270e5af939e85e2e8851e318f6f1f"
+      url "https://github.com/morellonet/hudlexporter/releases/download/v0.1.3/hudlexporter_0.1.3_linux_arm64.tar.gz"
+      sha256 "59a94241e3205353d029400c18e74f71c2759fb7b1a5e8cd97e9cb503ffb8855"
     else
-      url "https://github.com/morellonet/hudlexporter/releases/download/v0.1.2/hudlexporter_0.1.2_linux_amd64.tar.gz"
-      sha256 "e75339f471716f5d71792c8d36ed440babcd249c2ee4ce34c633f5522baabfce"
+      url "https://github.com/morellonet/hudlexporter/releases/download/v0.1.3/hudlexporter_0.1.3_linux_amd64.tar.gz"
+      sha256 "5b145c77fd1f5f30a73eb18562e6fadce9e8455a126591e4266c493d30443f15"
     end
   end
 
