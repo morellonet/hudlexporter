@@ -272,43 +272,55 @@ func dispatchBrowserInput(page *rod.Page, msg wsClientMsg) {
 
 	case "key":
 		if msg.Action == "down" {
-			evType := proto.InputDispatchKeyEventTypeRawKeyDown
-			text := ""
-			if len([]rune(msg.Key)) == 1 && !msg.Ctrl && !msg.Meta && !msg.Alt {
-				evType = proto.InputDispatchKeyEventTypeKeyDown
-				text = msg.Key
-			} else if msg.Key == "Enter" {
-				evType = proto.InputDispatchKeyEventTypeKeyDown
-				text = "\r"
-			}
-			vk := virtualKeyCode(msg.Key)
-			_ = (proto.InputDispatchKeyEvent{
-				Type:                  evType,
-				Modifiers:             mods,
-				Key:                   msg.Key,
-				Code:                  msg.Code,
-				Text:                  text,
-				UnmodifiedText:        text,
-				WindowsVirtualKeyCode: vk,
-			}).Call(page)
+			_ = buildKeyDownEvent(msg, mods).Call(page)
 		} else if msg.Action == "up" {
+			vk := virtualKeyCode(msg.Key, msg.Code)
 			_ = (proto.InputDispatchKeyEvent{
 				Type:                  proto.InputDispatchKeyEventTypeKeyUp,
 				Modifiers:             mods,
 				Key:                   msg.Key,
 				Code:                  msg.Code,
-				WindowsVirtualKeyCode: virtualKeyCode(msg.Key),
+				WindowsVirtualKeyCode: vk,
+				NativeVirtualKeyCode:  vk,
 			}).Call(page)
 		}
 
 	case "paste":
-		if strings.TrimSpace(msg.Text) != "" {
+		if msg.Text != "" {
 			_ = (proto.InputInsertText{Text: msg.Text}).Call(page)
 		}
 	}
 }
 
-func virtualKeyCode(key string) int {
+func buildKeyDownEvent(msg wsClientMsg, mods int) proto.InputDispatchKeyEvent {
+	evType := proto.InputDispatchKeyEventTypeRawKeyDown
+	text := ""
+	if len([]rune(msg.Key)) == 1 && !msg.Ctrl && !msg.Meta && !msg.Alt {
+		evType = proto.InputDispatchKeyEventTypeKeyDown
+		text = msg.Key
+	} else if msg.Key == "Enter" {
+		evType = proto.InputDispatchKeyEventTypeKeyDown
+		text = "\r"
+	}
+	vk := virtualKeyCode(msg.Key, msg.Code)
+	return proto.InputDispatchKeyEvent{
+		Type:                  evType,
+		Modifiers:             mods,
+		Key:                   msg.Key,
+		Code:                  msg.Code,
+		Text:                  text,
+		UnmodifiedText:        text,
+		WindowsVirtualKeyCode: vk,
+		NativeVirtualKeyCode:  vk,
+	}
+}
+
+// virtualKeyCode maps a W3C DOM key/code pair to the Windows Virtual-Key code expected by
+// Chromium's CDP Input.dispatchKeyEvent. Never fall back to raw ASCII values for punctuation:
+// ASCII '.' (46) collides with VK_DELETE, '-' (45) with VK_INSERT, '!'..')' (33..41) with
+// PageUp/PageDown/End/Home/Arrows, etc.
+func virtualKeyCode(key, code string) int {
+	// 1. Named control/navigation keys
 	switch key {
 	case "Backspace":
 		return 8
@@ -316,10 +328,24 @@ func virtualKeyCode(key string) int {
 		return 9
 	case "Enter":
 		return 13
+	case "Shift":
+		return 16
+	case "Control":
+		return 17
+	case "Alt":
+		return 18
 	case "Escape":
 		return 27
 	case " ":
 		return 32
+	case "PageUp":
+		return 33
+	case "PageDown":
+		return 34
+	case "End":
+		return 35
+	case "Home":
+		return 36
 	case "ArrowLeft":
 		return 37
 	case "ArrowUp":
@@ -328,16 +354,118 @@ func virtualKeyCode(key string) int {
 		return 39
 	case "ArrowDown":
 		return 40
+	case "Insert":
+		return 45
 	case "Delete":
 		return 46
-	default:
-		if len(key) == 1 {
-			c := key[0]
-			if c >= 'a' && c <= 'z' {
-				return int(c - 32)
-			}
+	case "Meta":
+		return 91
+	}
+
+	// 2. Physical DOM KeyboardEvent.code (authoritative across shifted/unshifted US keys & numpad)
+	switch code {
+	case "Space":
+		return 32
+	case "Semicolon":
+		return 186
+	case "Equal":
+		return 187
+	case "Comma":
+		return 188
+	case "Minus":
+		return 189
+	case "Period":
+		return 190
+	case "Slash":
+		return 191
+	case "Backquote":
+		return 192
+	case "BracketLeft":
+		return 219
+	case "Backslash":
+		return 220
+	case "BracketRight":
+		return 221
+	case "Quote":
+		return 222
+	case "NumpadMultiply":
+		return 106
+	case "NumpadAdd":
+		return 107
+	case "NumpadSubtract":
+		return 109
+	case "NumpadDecimal":
+		return 110
+	case "NumpadDivide":
+		return 111
+	case "NumpadEnter":
+		return 13
+	}
+	if len(code) == 4 && strings.HasPrefix(code, "Key") && code[3] >= 'A' && code[3] <= 'Z' {
+		return int(code[3])
+	}
+	if len(code) == 6 && strings.HasPrefix(code, "Digit") && code[5] >= '0' && code[5] <= '9' {
+		return int(code[5])
+	}
+	if len(code) == 7 && strings.HasPrefix(code, "Numpad") && code[6] >= '0' && code[6] <= '9' {
+		return 96 + int(code[6]-'0')
+	}
+
+	// 3. Fallback by single character (e.g., mobile virtual keyboards or synthetic events without code)
+	if len(key) == 1 {
+		c := key[0]
+		switch {
+		case c >= 'a' && c <= 'z':
+			return int(c - 32)
+		case c >= 'A' && c <= 'Z':
+			return int(c)
+		case c >= '0' && c <= '9':
 			return int(c)
 		}
-		return 0
+		switch c {
+		case ')':
+			return 48
+		case '!':
+			return 49
+		case '@':
+			return 50
+		case '#':
+			return 51
+		case '$':
+			return 52
+		case '%':
+			return 53
+		case '^':
+			return 54
+		case '&':
+			return 55
+		case '*':
+			return 56
+		case '(':
+			return 57
+		case ';', ':':
+			return 186
+		case '=', '+':
+			return 187
+		case ',', '<':
+			return 188
+		case '-', '_':
+			return 189
+		case '.', '>':
+			return 190
+		case '/', '?':
+			return 191
+		case '`', '~':
+			return 192
+		case '[', '{':
+			return 219
+		case '\\', '|':
+			return 220
+		case ']', '}':
+			return 221
+		case '\'', '"':
+			return 222
+		}
 	}
+	return 0
 }
