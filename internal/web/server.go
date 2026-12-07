@@ -59,6 +59,7 @@ type Server struct {
 	jobs     *JobManager
 	users    *Users
 	auth     *AuthService
+	push     *PushManager
 	loginSem chan struct{}
 	mux      *http.ServeMux
 }
@@ -102,6 +103,11 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 
 	users := NewUsers(cfg.UsersFile)
 	authSvc := NewAuthService(cfg, users)
+	pushMgr, err := NewPushManager(cfg.DataDir, cfg.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("init push manager: %w", err)
+	}
+	jobs.onNotify = pushMgr.NotifySession
 
 	s := &Server{
 		cfg:      cfg,
@@ -109,6 +115,7 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 		jobs:     jobs,
 		users:    users,
 		auth:     authSvc,
+		push:     pushMgr,
 		loginSem: make(chan struct{}, cfg.MaxLoginSessions),
 		mux:      http.NewServeMux(),
 	}
@@ -140,7 +147,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; base-uri 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self' ws: wss:; base-uri 'self'; frame-ancestors 'none'")
 		inner.ServeHTTP(w, r)
 	})
 }
@@ -177,6 +184,11 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("POST /api/jobs/{id}/cancel", s.requireAccess(http.HandlerFunc(s.handleJobCancel)))
 	s.mux.Handle("GET /api/jobs/{id}/download", s.requireAccess(http.HandlerFunc(s.handleJobDownload)))
 
+	// Web Push (VAPID) notification endpoints for PWA background notifications
+	s.mux.Handle("GET /api/push/key", s.requireAccess(http.HandlerFunc(s.handlePushKey)))
+	s.mux.Handle("POST /api/push/subscribe", s.requireAccess(http.HandlerFunc(s.handlePushSubscribe)))
+	s.mux.Handle("POST /api/push/unsubscribe", s.requireAccess(http.HandlerFunc(s.handlePushUnsubscribe)))
+
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
@@ -206,6 +218,9 @@ func (s *Server) registerRoutes() {
 		if !ok {
 			http.NotFound(w, r)
 			return
+		}
+		if r.URL.Path == "/sw.js" {
+			w.Header().Set("Service-Worker-Allowed", "/")
 		}
 		serveCachedAsset(w, r, a)
 	})
@@ -448,12 +463,73 @@ func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.push != nil {
+		title := strings.TrimSpace(entry.Result.Title)
+		if title == "" {
+			title = "Hudl Video"
+		}
+		n := len(entry.Result.Clips)
+		clipWord := "clips"
+		if n == 1 {
+			clipWord = "clip"
+		}
+		s.push.NotifySession(sid, PushNotification{
+			Title: "Clips ready",
+			Body:  fmt.Sprintf("%s — %d %s found", title, n, clipWord),
+			Tag:   "hx-inspect-" + entry.ID,
+			URL:   "/",
+		})
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"inspect_id": entry.ID,
 		"title":      entry.Result.Title,
 		"url_type":   entry.Result.URLType,
 		"clips":      entry.Result.Clips,
 	})
+}
+
+func (s *Server) handlePushKey(w http.ResponseWriter, r *http.Request) {
+	if s.push == nil || s.push.PublicKey() == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":    true,
+		"public_key": s.push.PublicKey(),
+	})
+}
+
+func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
+	if s.push == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Push notifications unavailable"})
+		return
+	}
+	sid := s.effectiveSessionID(w, r)
+	var sub PushSubscription
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&sub); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid push subscription"})
+		return
+	}
+	if err := s.push.Subscribe(sid, sub); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscribed": true})
+}
+
+func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
+	if s.push == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"subscribed": false})
+		return
+	}
+	sid := s.effectiveSessionID(w, r)
+	var body struct {
+		Endpoint string `json:"endpoint"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	s.push.Unsubscribe(sid, body.Endpoint)
+	writeJSON(w, http.StatusOK, map[string]any{"subscribed": false})
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {

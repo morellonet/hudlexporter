@@ -237,6 +237,7 @@ The web server (`hudlexporter-web`) does **not** re-implement Hudl authenticatio
 - **Inspect once:** Runs `hudlexporter --list-clips --json --save-extract <tmp>` in the visitor's isolated session directory and caches the snapshot for 15 minutes.
 - **Export without re-launching Chromium:** Runs `hudlexporter --from-json <tmp> --progress-json` with the selected clips, camera angle, quality, and merge flag, streaming NDJSON progress straight to native HTML5 `<progress>` bars over Server-Sent Events (SSE).
 - **Fast RAM-backed delivery:** Writes clipped/merged `.mp4` files (or zero-compression `Store` `.zip` archives for multiple unmerged clips) to `tmpfs` and serves them directly to the browser with `Content-Length` and byte-range support before automatic TTL cleanup.
+- **Installable Mobile PWA (iOS & Android):** Includes a Web App Manifest (`/manifest.webmanifest`), Service Worker (`/sw.js`), branded adaptive icons, a permanently dismissible install reminder, RFC 8291/8292 Web Push (VAPID) OS notifications for clip discovery and completed downloads (even when backgrounded), and OS-native saving via the Web Share Sheet (`Save to Photos / Share…` + `Save to Files`).
 
 ```mermaid
 flowchart LR

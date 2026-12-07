@@ -27,7 +27,7 @@ func makeCachedAsset(name string, raw []byte) *cachedAsset {
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 
 	ext := strings.ToLower(filepath.Ext(name))
-	compressible := ext == ".html" || ext == ".css" || ext == ".js" || ext == ".svg" || ext == ".json"
+	compressible := ext == ".html" || ext == ".css" || ext == ".js" || ext == ".svg" || ext == ".json" || ext == ".webmanifest"
 
 	var gzBytes []byte
 	if compressible {
@@ -40,11 +40,13 @@ func makeCachedAsset(name string, raw []byte) *cachedAsset {
 	}
 
 	ct := mime.TypeByExtension(ext)
-	if ct == "" {
+	if ext == ".webmanifest" {
+		ct = "application/manifest+json; charset=utf-8"
+	} else if ct == "" {
 		ct = http.DetectContentType(raw)
 	}
 	cacheHeader := "public, max-age=3600, stale-while-revalidate=86400"
-	if name == "index.html" {
+	if name == "index.html" || name == "sw.js" {
 		cacheHeader = "no-cache"
 	} else if ext == ".png" || ext == ".jpg" || ext == ".webp" || ext == ".ico" {
 		cacheHeader = "public, max-age=86400, stale-while-revalidate=604800"

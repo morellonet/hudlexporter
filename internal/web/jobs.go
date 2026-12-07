@@ -126,6 +126,7 @@ type JobManager struct {
 	sessions    *SessionManager
 	sem         chan struct{}
 	browserPath string
+	onNotify    func(sessionID string, msg PushNotification)
 
 	mu       sync.Mutex
 	inspects map[string]*InspectCacheEntry
@@ -439,6 +440,14 @@ func (jm *JobManager) runJob(ctx context.Context, job *Job, entry *InspectCacheE
 		Output: finalName,
 		Bytes:  info.Size(),
 	})
+	if jm.onNotify != nil {
+		jm.onNotify(job.SessionID, PushNotification{
+			Title: "Download ready",
+			Body:  fmt.Sprintf("%s (%s) — tap to save to Photos or Files", finalName, formatByteSize(info.Size())),
+			Tag:   "hx-job-" + job.ID,
+			URL:   "/",
+		})
+	}
 }
 
 func (jm *JobManager) failJob(job *Job, code, msg string) {
@@ -452,6 +461,27 @@ func (jm *JobManager) failJob(job *Job, code, msg string) {
 		Code:    code,
 		Message: msg,
 	})
+	if jm.onNotify != nil && code != "CANCELLED" {
+		jm.onNotify(job.SessionID, PushNotification{
+			Title: "Export failed",
+			Body:  msg,
+			Tag:   "hx-job-" + job.ID,
+			URL:   "/",
+		})
+	}
+}
+
+func formatByteSize(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.2f GiB", float64(b)/float64(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(b)/float64(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(b)/float64(1<<10))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
 }
 
 // GetJob returns a job only if it belongs to the requesting session ID.

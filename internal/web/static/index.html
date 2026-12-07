@@ -7,10 +7,13 @@
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#ffffff">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="hudlexporter">
   <meta name="application-name" content="hudlexporter">
   <title>hudlexporter — Export Hudl Games &amp; Clips</title>
   <link rel="canonical" href="{{BASE_URL}}/">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6300'/%3E%3Cpath d='M12 9.5l11 6.5-11 6.5z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 
@@ -49,6 +52,7 @@
         <span id="hudl-status-pill" class="pill pill-warn">Not signed in</span>
         <button id="btn-signin" type="button" class="btn btn-secondary btn-sm">Sign in to Hudl</button>
         <button id="btn-signout" type="button" class="btn btn-ghost btn-sm" hidden>Hudl sign out</button>
+        <button id="btn-notify" type="button" class="btn btn-ghost btn-sm" hidden aria-pressed="false" title="Enable OS notifications for clip discovery and downloads">Alerts off</button>
         <span id="app-user-sep" class="topbar-sep" hidden aria-hidden="true"></span>
         <span id="app-user-badge" class="pill pill-muted user-pill" hidden></span>
         <button id="btn-app-logout" type="button" class="btn btn-ghost btn-sm" hidden>Log out</button>
@@ -57,6 +61,20 @@
   </header>
 
   <main class="container">
+    <!-- Unobtrusive PWA Install Reminder (permanently dismissible once via localStorage) -->
+    <aside id="install-banner" class="install-banner" hidden aria-label="Install app">
+      <div class="install-left">
+        <img src="/icon-192.png" alt="" width="34" height="34" class="install-icon">
+        <div class="install-text">
+          <strong>Install hudlexporter</strong>
+          <span id="install-copy" class="muted">Add to your home screen for faster access and download alerts.</span>
+        </div>
+      </div>
+      <div class="install-actions">
+        <button id="btn-install-app" type="button" class="btn btn-primary btn-sm" hidden>Install</button>
+        <button id="btn-dismiss-install" type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss install reminder">✕</button>
+      </div>
+    </aside>
     <!-- Optional Account Sign-In Gate (only shown when users.txt is configured) -->
     <section id="login-section" class="card card-narrow" hidden aria-labelledby="login-title">
       <h1 id="login-title">Sign in to hudlexporter</h1>
@@ -205,11 +223,15 @@
         </div>
 
         <div id="download-ready" class="ready-banner" hidden>
-          <div>
+          <div class="ready-info">
             <strong id="ready-filename"></strong>
             <span id="ready-size" class="muted"></span>
+            <p id="save-status" class="save-status muted" hidden></p>
           </div>
-          <a id="btn-download-again" class="btn btn-success" href="#" download>Download File</a>
+          <div class="ready-actions">
+            <button id="btn-share-save" type="button" class="btn btn-primary" hidden>Save to Photos / Share…</button>
+            <a id="btn-download-again" class="btn btn-success" href="#" download>Download File</a>
+          </div>
         </div>
 
         <p id="export-error" class="alert alert-error" role="alert" hidden></p>

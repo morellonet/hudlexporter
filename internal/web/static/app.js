@@ -10,7 +10,57 @@
     sse: null,
     loginWS: null,
     pendingInspectURL: null,
+    swReg: null,
+    deferredInstall: null,
+    pushSubscribed: false,
+    readyFile: null, // { url, filename, bytes }
   };
+
+  const INSTALL_DISMISSED_KEY = 'hx_install_dismissed';
+  const ALERTS_MUTED_KEY = 'hx_alerts_muted';
+
+  const isStandalone = () =>
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+  const isIOS = () =>
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  const isIOSSafari = () =>
+    isIOS() && /Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent);
+
+  const isMobileDevice = () =>
+    isIOS() || /Android/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
+
+  function canShareVideoFile() {
+    if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function' || typeof File !== 'function') {
+      return false;
+    }
+    try {
+      return navigator.canShare({ files: [new File([''], 'clip.mp4', { type: 'video/mp4' })] });
+    } catch {
+      return false;
+    }
+  }
+
+  function storageGet(k) {
+    try { return window.localStorage.getItem(k); } catch { return null; }
+  }
+  function storageSet(k, v) {
+    try { window.localStorage.setItem(k, v); } catch { /* ignore private mode */ }
+  }
+  function storageRemove(k) {
+    try { window.localStorage.removeItem(k); } catch { /* ignore */ }
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
 
   function formatDuration(sec) {
     if (!sec || sec <= 0) return '-';
@@ -60,6 +110,7 @@
     if (namedUser) {
       $('app-user-badge').textContent = user.name;
     }
+    initNotificationsUI();
   }
 
   function authErrorMessage(code) {
@@ -225,6 +276,12 @@
       setHudlStatus(true);
       state.inspect = data;
       renderClips(data);
+      const count = (data.clips || []).length;
+      notifyLocal(
+        'Clips ready',
+        `${data.title || 'Hudl Video'} — ${count} clip${count === 1 ? '' : 's'} found`,
+        `hx-inspect-${data.inspect_id || 'latest'}`
+      );
     } catch {
       showInspectError('Network error while contacting server.');
     } finally {
@@ -431,32 +488,68 @@
           break;
         case 'ready': {
           closeSSE();
+          const outName = msg.output || 'hudl-export.mp4';
+          const outBytes = msg.bytes || 0;
+          const dlURL = `/api/jobs/${encodeURIComponent(jobId)}/download`;
+          const mobile = isMobileDevice();
+          const shareVideo = mobile && outName.toLowerCase().endsWith('.mp4') && canShareVideoFile();
+
+          state.readyFile = { url: dlURL, filename: outName, bytes: outBytes };
+
           $('progress-title').textContent = 'Export complete!';
-          $('progress-detail').textContent = 'Your browser download should begin automatically.';
+          $('progress-detail').textContent = mobile
+            ? 'Ready! Choose how you want to save your video below.'
+            : 'Your browser download should begin automatically.';
           $('progress-bar').value = 100;
           $('progress-percent').textContent = '100%';
           $('btn-cancel-job').hidden = true;
           $('btn-export').disabled = false;
 
-          const dlURL = `/api/jobs/${encodeURIComponent(jobId)}/download`;
-          $('ready-filename').textContent = msg.output || 'hudl-export.mp4';
-          $('ready-size').textContent = msg.bytes ? ` (${formatBytes(msg.bytes)})` : '';
-          $('btn-download-again').href = dlURL;
-          $('btn-download-again').setAttribute('download', msg.output || '');
+          $('ready-filename').textContent = outName;
+          $('ready-size').textContent = outBytes ? ` (${formatBytes(outBytes)})` : '';
+          $('save-status').hidden = true;
+          $('save-status').textContent = '';
+
+          const dlLink = $('btn-download-again');
+          dlLink.href = dlURL;
+          dlLink.setAttribute('download', outName);
+
+          const shareBtn = $('btn-share-save');
+          if (shareVideo) {
+            shareBtn.hidden = false;
+            shareBtn.disabled = false;
+            shareBtn.textContent = 'Save to Photos / Share…';
+            dlLink.textContent = 'Save to Files';
+            dlLink.className = 'btn btn-secondary';
+          } else {
+            shareBtn.hidden = true;
+            dlLink.textContent = mobile ? 'Save to Files' : 'Download File';
+            dlLink.className = 'btn btn-success';
+          }
           $('download-ready').hidden = false;
 
-          // Trigger browser download immediately
-          const a = document.createElement('a');
-          a.href = dlURL;
-          a.download = msg.output || '';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          notifyLocal(
+            'Download ready',
+            `${outName}${outBytes ? ` (${formatBytes(outBytes)})` : ''}`,
+            `hx-job-${jobId}`
+          );
+
+          // Desktop: trigger direct browser download immediately.
+          // Mobile (iOS/Android): keep native Save to Photos / Save to Files choices cleanly on screen.
+          if (!mobile) {
+            const a = document.createElement('a');
+            a.href = dlURL;
+            a.download = outName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
           break;
         }
         case 'error':
           closeSSE();
           showExportError(msg.message || 'Export failed.');
+          notifyLocal('Export failed', msg.message || 'Export failed.', `hx-job-${jobId}`);
           break;
       }
     };
@@ -636,5 +729,224 @@
     }
   });
 
+  // Native OS Save to Photos / Share Sheet (iOS 15+ & Android Web Share Level 2)
+  $('btn-share-save').addEventListener('click', async () => {
+    const info = state.readyFile;
+    if (!info) return;
+    const btn = $('btn-share-save');
+    const statusEl = $('save-status');
+
+    btn.disabled = true;
+    btn.textContent = 'Preparing video…';
+    statusEl.hidden = false;
+    statusEl.textContent = info.bytes > 300 * 1024 * 1024
+      ? 'Loading large video for Share Sheet (if this fails on mobile, tap "Save to Files")…'
+      : 'Preparing video for Photos / Share Sheet…';
+
+    try {
+      const res = await fetch(info.url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], info.filename, { type: 'video/mp4' });
+      if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+        throw new Error('File sharing unsupported on this browser');
+      }
+      await navigator.share({
+        files: [file],
+        title: info.filename,
+      });
+      statusEl.textContent = 'Shared! Choose "Save Video" to add to Photos or "Save to Files".';
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        statusEl.hidden = true;
+      } else {
+        statusEl.textContent = 'Could not open Share Sheet for this file. Tap "Save to Files" instead.';
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Save to Photos / Share…';
+    }
+  });
+
+  // --- PWA: Service Worker, Dismissible Install Reminder, and OS/Web Push Notifications ---
+
+  function dismissInstallBannerPermanently() {
+    storageSet(INSTALL_DISMISSED_KEY, '1');
+    state.deferredInstall = null;
+    $('install-banner').hidden = true;
+  }
+
+  function initInstallReminder() {
+    if (isStandalone() || storageGet(INSTALL_DISMISSED_KEY) === '1') {
+      $('install-banner').hidden = true;
+      return;
+    }
+
+    $('btn-dismiss-install').addEventListener('click', dismissInstallBannerPermanently);
+
+    // Android / Desktop Chromium native install prompt
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      if (storageGet(INSTALL_DISMISSED_KEY) === '1' || isStandalone()) return;
+      state.deferredInstall = e;
+      $('install-copy').textContent = 'Install as an app for one-tap access, native saving, and download alerts.';
+      $('btn-install-app').hidden = false;
+      $('install-banner').hidden = false;
+    });
+
+    $('btn-install-app').addEventListener('click', async () => {
+      if (!state.deferredInstall) return;
+      state.deferredInstall.prompt();
+      try {
+        const choice = await state.deferredInstall.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          dismissInstallBannerPermanently();
+        }
+      } catch { /* ignore */ }
+      state.deferredInstall = null;
+    });
+
+    window.addEventListener('appinstalled', dismissInstallBannerPermanently);
+
+    // iOS Safari (no beforeinstallprompt API): unobtrusive inline guide
+    if (isIOSSafari()) {
+      $('install-copy').textContent = 'Tap Share, then "Add to Home Screen" for full-screen app mode and download alerts.';
+      $('btn-install-app').hidden = true;
+      $('install-banner').hidden = false;
+    }
+  }
+
+  function updateNotifyButton() {
+    const btn = $('btn-notify');
+    if (!('Notification' in window)) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    const enabled = Notification.permission === 'granted' && storageGet(ALERTS_MUTED_KEY) !== '1';
+    btn.setAttribute('aria-pressed', String(enabled));
+    if (Notification.permission === 'denied') {
+      btn.textContent = 'Alerts blocked';
+      btn.className = 'btn btn-ghost btn-sm';
+      btn.disabled = true;
+    } else if (enabled) {
+      btn.textContent = 'Alerts on';
+      btn.className = 'btn btn-notify-on btn-sm';
+      btn.disabled = false;
+    } else {
+      btn.textContent = 'Alerts off';
+      btn.className = 'btn btn-ghost btn-sm';
+      btn.disabled = false;
+    }
+  }
+
+  async function subscribeWebPush() {
+    if (!state.swReg || !('PushManager' in window)) return false;
+    try {
+      const keyRes = await fetch('/api/push/key', { credentials: 'same-origin' });
+      if (!keyRes.ok) return false;
+      const keyData = await keyRes.json();
+      if (!keyData.enabled || !keyData.public_key) return false;
+
+      let sub = await state.swReg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await state.swReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.public_key),
+        });
+      }
+      const subRes = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      state.pushSubscribed = subRes.ok;
+      return state.pushSubscribed;
+    } catch {
+      return false;
+    }
+  }
+
+  async function unsubscribeWebPush() {
+    state.pushSubscribed = false;
+    if (!state.swReg || !('PushManager' in window)) return;
+    try {
+      const sub = await state.swReg.pushManager.getSubscription();
+      const endpoint = sub ? sub.endpoint : '';
+      if (sub) await sub.unsubscribe();
+      await fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      });
+    } catch { /* ignore */ }
+  }
+
+  function initNotificationsUI() {
+    updateNotifyButton();
+    if ('Notification' in window && Notification.permission === 'granted' && storageGet(ALERTS_MUTED_KEY) !== '1') {
+      subscribeWebPush();
+    }
+  }
+
+  $('btn-notify').addEventListener('click', async () => {
+    if (!('Notification' in window)) return;
+    const currentlyOn = Notification.permission === 'granted' && storageGet(ALERTS_MUTED_KEY) !== '1';
+    if (currentlyOn) {
+      storageSet(ALERTS_MUTED_KEY, '1');
+      await unsubscribeWebPush();
+      updateNotifyButton();
+      return;
+    }
+
+    storageRemove(ALERTS_MUTED_KEY);
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      try {
+        perm = await Notification.requestPermission();
+      } catch {
+        perm = 'denied';
+      }
+    }
+    if (perm === 'granted') {
+      await subscribeWebPush();
+      notifyLocal('Alerts enabled', 'You will be notified when Hudl clips are found and downloads are ready.', 'hx-alerts-on');
+    }
+    updateNotifyButton();
+  });
+
+  function notifyLocal(title, body, tag) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (storageGet(ALERTS_MUTED_KEY) === '1') return;
+    // If server Web Push is active and tab is backgrounded, server push delivers with the same tag.
+    if (state.pushSubscribed && document.visibilityState !== 'visible') return;
+    const opts = {
+      body,
+      tag: tag || 'hx-update',
+      icon: '/icon-192.png',
+      badge: '/icon-maskable-192.png',
+      renotify: true,
+    };
+    if (state.swReg && typeof state.swReg.showNotification === 'function') {
+      state.swReg.showNotification(title, opts).catch(() => {});
+    } else {
+      try { new Notification(title, opts); } catch { /* ignore */ }
+    }
+  }
+
+  async function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      state.swReg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      if ('Notification' in window && Notification.permission === 'granted' && storageGet(ALERTS_MUTED_KEY) !== '1') {
+        subscribeWebPush();
+      }
+    } catch { /* ignore SW registration errors in restricted contexts */ }
+  }
+
+  initInstallReminder();
+  registerServiceWorker();
   init();
 })();
