@@ -19,6 +19,45 @@ type cachedAsset struct {
 	etag        string
 	contentType string
 	cacheHeader string
+	compressible bool
+}
+
+func makeCachedAsset(name string, raw []byte) *cachedAsset {
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+
+	ext := strings.ToLower(filepath.Ext(name))
+	compressible := ext == ".html" || ext == ".css" || ext == ".js" || ext == ".svg" || ext == ".json"
+
+	var gzBytes []byte
+	if compressible {
+		var gzBuf bytes.Buffer
+		if gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression); err == nil {
+			_, _ = gw.Write(raw)
+			_ = gw.Close()
+			gzBytes = gzBuf.Bytes()
+		}
+	}
+
+	ct := mime.TypeByExtension(ext)
+	if ct == "" {
+		ct = http.DetectContentType(raw)
+	}
+	cacheHeader := "public, max-age=3600, stale-while-revalidate=86400"
+	if name == "index.html" {
+		cacheHeader = "no-cache"
+	} else if ext == ".png" || ext == ".jpg" || ext == ".webp" || ext == ".ico" {
+		cacheHeader = "public, max-age=86400, stale-while-revalidate=604800"
+	}
+
+	return &cachedAsset{
+		raw:          raw,
+		gz:           gzBytes,
+		etag:         etag,
+		contentType:  ct,
+		cacheHeader:  cacheHeader,
+		compressible: compressible,
+	}
 }
 
 // buildStaticAssets preloads embedded static files with content-hash ETags and
@@ -38,31 +77,7 @@ func buildStaticAssets(fsys fs.FS) map[string]*cachedAsset {
 		if err != nil {
 			continue
 		}
-		sum := sha256.Sum256(raw)
-		etag := `"` + hex.EncodeToString(sum[:8]) + `"`
-
-		var gzBuf bytes.Buffer
-		if gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression); err == nil {
-			_, _ = gw.Write(raw)
-			_ = gw.Close()
-		}
-
-		ct := mime.TypeByExtension(filepath.Ext(name))
-		if ct == "" {
-			ct = http.DetectContentType(raw)
-		}
-		cacheHeader := "public, max-age=3600, stale-while-revalidate=86400"
-		if name == "index.html" {
-			cacheHeader = "no-cache"
-		}
-
-		assets["/"+name] = &cachedAsset{
-			raw:         raw,
-			gz:          gzBuf.Bytes(),
-			etag:        etag,
-			contentType: ct,
-			cacheHeader: cacheHeader,
-		}
+		assets["/"+name] = makeCachedAsset(name, raw)
 	}
 	if idx, ok := assets["/index.html"]; ok {
 		assets["/"] = idx
@@ -74,14 +89,16 @@ func serveCachedAsset(w http.ResponseWriter, r *http.Request, a *cachedAsset) {
 	w.Header().Set("Content-Type", a.contentType)
 	w.Header().Set("Cache-Control", a.cacheHeader)
 	w.Header().Set("ETag", a.etag)
-	w.Header().Add("Vary", "Accept-Encoding")
+	if a.compressible {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
 
 	if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, a.etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
-	if len(a.gz) > 0 && len(a.gz) < len(a.raw) && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if a.compressible && len(a.gz) > 0 && len(a.gz) < len(a.raw) && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Set("Content-Length", strconv.Itoa(len(a.gz)))
 		w.WriteHeader(http.StatusOK)

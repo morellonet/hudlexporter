@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -214,5 +215,121 @@ func TestStaticAssetCompressionETagAndHTML5(t *testing.T) {
 	srv.Handler().ServeHTTP(recGz, reqGz)
 	if recGz.Header().Get("Content-Encoding") != "gzip" {
 		t.Fatalf("expected gzip Content-Encoding on /styles.css, got %q", recGz.Header().Get("Content-Encoding"))
+	}
+}
+
+func TestSocialShareCardMetadataAndAssets(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Enable users.txt auth to prove link-preview crawlers (iMessage, WhatsApp, X, Slack, Teams)
+	// can still fetch HTML meta tags and OG images without authentication.
+	usersPath := filepath.Join(t.TempDir(), "users.txt")
+	if err := os.WriteFile(usersPath, []byte("coach@example.com google rw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(ctx, Config{
+		DataDir:    t.TempDir(),
+		TmpDir:     t.TempDir(),
+		CLIBin:     "/bin/echo",
+		UsersFile:  usersPath,
+		SessionKey: "test-session-key-32bytes-minimum!!",
+		BaseURL:    "https://hudl.example.com",
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// 1. Verify Open Graph, X/Twitter Card, canonical, and Apple touch icon tags use absolute BASE_URL
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / expected 200 for unauthenticated crawler, got %d", rec.Code)
+	}
+	html := rec.Body.String()
+	if strings.Contains(html, "{{BASE_URL}}") {
+		t.Fatalf("unresolved {{BASE_URL}} template token remained in HTML")
+	}
+	for _, want := range []string{
+		`<link rel="canonical" href="https://hudl.example.com/">`,
+		`<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">`,
+		`<meta property="og:type" content="website">`,
+		`<meta property="og:site_name" content="hudlexporter">`,
+		`<meta property="og:url" content="https://hudl.example.com/">`,
+		`<meta property="og:title" content="hudlexporter — Export Hudl Games &amp; Clips">`,
+		`<meta property="og:description" content="`,
+		`<meta property="og:image" content="https://hudl.example.com/og-image.png">`,
+		`<meta property="og:image:type" content="image/png">`,
+		`<meta property="og:image:width" content="1200">`,
+		`<meta property="og:image:height" content="630">`,
+		`<meta property="og:image:alt" content="`,
+		`<meta name="twitter:card" content="summary_large_image">`,
+		`<meta name="twitter:title" content="hudlexporter — Export Hudl Games &amp; Clips">`,
+		`<meta name="twitter:description" content="`,
+		`<meta name="twitter:image" content="https://hudl.example.com/og-image.png">`,
+		`<meta name="twitter:image:alt" content="`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("GET / missing share card tag: %s", want)
+		}
+	}
+
+	// 2. Verify /og-image.png is publicly accessible, valid 1200x630 PNG, < 300 KiB (WhatsApp cap), not gzipped
+	imgReq := httptest.NewRequest(http.MethodGet, "/og-image.png", nil)
+	imgReq.Header.Set("Accept-Encoding", "gzip")
+	imgRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(imgRec, imgReq)
+	if imgRec.Code != http.StatusOK {
+		t.Fatalf("GET /og-image.png expected 200, got %d", imgRec.Code)
+	}
+	if ct := imgRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/png") {
+		t.Fatalf("GET /og-image.png Content-Type = %q, want image/png", ct)
+	}
+	if ce := imgRec.Header().Get("Content-Encoding"); ce != "" {
+		t.Fatalf("GET /og-image.png must not be gzip-encoded, got %q", ce)
+	}
+	if imgRec.Body.Len() > 300*1024 {
+		t.Fatalf("og-image.png size %d bytes exceeds WhatsApp 300 KiB preview limit", imgRec.Body.Len())
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(imgRec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode og-image.png: %v", err)
+	}
+	if cfg.Width != 1200 || cfg.Height != 630 {
+		t.Fatalf("og-image.png dimensions = %dx%d, want 1200x630", cfg.Width, cfg.Height)
+	}
+
+	// 3. Verify /apple-touch-icon.png is publicly accessible, valid 180x180 PNG
+	iconRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(iconRec, httptest.NewRequest(http.MethodGet, "/apple-touch-icon.png", nil))
+	if iconRec.Code != http.StatusOK {
+		t.Fatalf("GET /apple-touch-icon.png expected 200, got %d", iconRec.Code)
+	}
+	iconCfg, err := png.DecodeConfig(bytes.NewReader(iconRec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode apple-touch-icon.png: %v", err)
+	}
+	if iconCfg.Width != 180 || iconCfg.Height != 180 {
+		t.Fatalf("apple-touch-icon.png dimensions = %dx%d, want 180x180", iconCfg.Width, iconCfg.Height)
+	}
+
+	// 4. Verify dynamic origin resolution when BASE_URL is unset (uses X-Forwarded-Proto + Host)
+	srvNoBase, err := NewServer(ctx, Config{
+		DataDir: t.TempDir(),
+		TmpDir:  t.TempDir(),
+		CLIBin:  "/bin/echo",
+	})
+	if err != nil {
+		t.Fatalf("NewServer (no BASE_URL): %v", err)
+	}
+	dynReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	dynReq.Host = "film.team.org"
+	dynReq.Header.Set("X-Forwarded-Proto", "https")
+	dynRec := httptest.NewRecorder()
+	srvNoBase.Handler().ServeHTTP(dynRec, dynReq)
+	if !strings.Contains(dynRec.Body.String(), `<meta property="og:image" content="https://film.team.org/og-image.png">`) {
+		t.Fatalf("expected dynamic absolute og:image URL from X-Forwarded-Proto + Host")
 	}
 }

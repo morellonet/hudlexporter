@@ -182,17 +182,48 @@ func (s *Server) registerRoutes() {
 		panic(err)
 	}
 	assets := buildStaticAssets(sub)
+	rawIndexHTML := ""
+	if idx, ok := assets["/index.html"]; ok {
+		rawIndexHTML = string(idx.raw)
+	}
+	var preRenderedIndex *cachedAsset
+	if base := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/"); base != "" && rawIndexHTML != "" {
+		preRenderedIndex = makeCachedAsset("index.html", []byte(strings.ReplaceAll(rawIndexHTML, "{{BASE_URL}}", base)))
+	}
+
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			s.sessions.EnsureSession(w, r)
+			if preRenderedIndex != nil {
+				serveCachedAsset(w, r, preRenderedIndex)
+				return
+			}
+			rendered := makeCachedAsset("index.html", []byte(strings.ReplaceAll(rawIndexHTML, "{{BASE_URL}}", s.publicBaseURL(r))))
+			serveCachedAsset(w, r, rendered)
+			return
+		}
 		a, ok := assets[r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-			s.sessions.EnsureSession(w, r)
-		}
 		serveCachedAsset(w, r, a)
 	})
+}
+
+func (s *Server) publicBaseURL(r *http.Request) string {
+	if base := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/"); base != "" {
+		return base
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
 }
 
 func (s *Server) requireAccess(next http.Handler) http.Handler {
