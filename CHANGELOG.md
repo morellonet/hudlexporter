@@ -3,6 +3,13 @@
 All notable changes to `hudlexporter` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and updates this changelog automatically via [Release Please](https://github.com/googleapis/release-please).
 
+## [0.1.3](https://github.com/morellonet/hudlexporter/compare/v0.1.2...v0.1.3) (2026-12-07)
+
+
+### Bug Fixes & Security Updates
+
+* **web:** map DOM keys to true Windows VK codes so punctuation types in Hudl login ([c89a4d1](https://github.com/morellonet/hudlexporter/commit/c89a4d1aa2f2d094c4fee43afa5bc1b2c35463f8))
+
 ## [0.1.2](https://github.com/morellonet/hudlexporter/compare/v0.1.1...v0.1.2) (2026-12-07)
 
 
